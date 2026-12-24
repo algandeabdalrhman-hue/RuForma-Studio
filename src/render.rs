@@ -118,7 +118,17 @@ float shade(vec3 p, vec3 n){ if(!sh) return 1.; vec3 c=(smat*vec4(p+n*soff,1.)).
 vec3 lamps(vec3 p, vec3 n){ vec3 c=vec3(0.); for(int i=0;i<nl;i++){ vec3 d=lp[i].xyz-p; float q=dot(d,d)/(lp[i].w*lp[i].w); if(q>=1.) continue; d=normalize(d); float k=(1.-q)*(1.-q)*max(dot(n,d),0.); if(lc[i].w>-1.5) k*=smoothstep(lc[i].w,mix(lc[i].w,1.,.25),dot(-d,ld[i])); c+=lc[i].rgb*k; } return c; }
 vec3 amb(vec3 n){ return mix(ambd,ambu,n.z*.5+.5); }
 ";
-const SKY_F: &str = "in vec3 a,b; uniform vec3 top, low, sund, sunc; out vec4 o; void main(){ vec3 d=normalize(b-a); vec3 c=mix(low,top,pow(clamp(d.z,0.,1.),.55)); float s=max(dot(d,sund),0.); c+=sunc*(pow(s,900.)*4.+pow(s,24.)*.12); o=vec4(pow(min(c,vec3(1.)),vec3(1./2.2)),1.); }";
+const SKY_F: &str = "in vec3 a,b; uniform vec3 top, low, sund, sunc; out vec4 o;
+float hash(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x), mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x), f.y); }
+float fbm(vec2 p){ float v=0., k=.5; for(int i=0;i<5;i++){ v+=k*noise(p); p=p*2.03+vec2(17.1,9.2); k*=.5; } return v; }
+void main(){ vec3 d=normalize(b-a); vec3 c=mix(low,top,pow(clamp(d.z,0.,1.),.55)); float s=max(dot(d,sund),0.);
+  vec2 q=d.xy/(max(d.z,0.)+.16)*1.7+vec2(3.7,1.3); float n=fbm(q);
+  float cl=smoothstep(.50,.76,n)*smoothstep(.0,.12,d.z);
+  vec3 cc=low*.55+sunc*(.55+.35*pow(s,8.))-vec3(.10)*smoothstep(.62,.85,n)*sunc.g;
+  c=mix(c,cc,cl*.85);
+  c+=sunc*(smoothstep(.99955,.99975,s)*6.*(1.-cl*.8)+pow(s,900.)*1.5*(1.-cl*.5)+pow(s,48.)*.22+pow(s,6.)*.06);
+  o=vec4(pow(min(c,vec3(1.)),vec3(1./2.2)),1.); }";
 /// Half the width of the baseplate, and the size of one square.
 pub const PLATE: f32 = 1024.0;
 const PLATE_V: &str = "uniform mat4 vp; out vec3 wp; void main(){ vec2 q=vec2((gl_VertexID&1)==0?-1.:1.,(gl_VertexID&2)==0?-1.:1.); wp=vec3(q*SIZE,0.); gl_Position=vp*vec4(wp,1.); }";

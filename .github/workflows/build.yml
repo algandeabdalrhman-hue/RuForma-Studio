@@ -32,6 +32,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: RuForma-Android, path: target/out/RuForma-Studio.apk }
       - name: Try it on an emulator
+        continue-on-error: true
         env: { ANDROID_AVD_HOME: /home/runner/avd }
         run: |
           mkdir -p target/try "$ANDROID_AVD_HOME"

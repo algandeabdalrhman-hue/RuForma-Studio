@@ -65,33 +65,28 @@ fn glow(p: &Painter, c: Pos2, r: f32, col: Color32) {
 
 pub const LOAD_TIME: f32 = 2.3;
 /// `done` is real progress, 0..1. Returns true once finished.
-pub fn loading(ui: &mut Ui, t: f32, done: f32, what: &str) -> bool {
+pub fn loading(ui: &mut Ui, tex: TextureId, t: f32, done: f32) -> bool {
     let r = ui.max_rect();
-    ui.painter().rect_filled(r, 0.0, BG);
-    let k = (t / LOAD_TIME).min(1.0) * done;
-    let out = ease((t - LOAD_TIME - 0.15) / 0.4);
-    let bg = backdrop(ui, fade(Color32::WHITE, ease(t / 0.8) * (1.0 - out)));
     let p = ui.painter();
+    p.rect_filled(r, 0.0, BG);
+    let k = ease((t / LOAD_TIME).min(1.0)) * done;
+    let a = ease(t / 0.35) * (1.0 - ease((t - LOAD_TIME - 0.15) / 0.4));
     let c = r.center();
-    let y = (bg.top() + bg.height() * 0.66 + 30.0).min(r.bottom() - 50.0);
-    let (n, cw, gap) = (32, 7.0, 3.0);
-    let w = n as f32 * (cw + gap) - gap;
-    let a = ease((t - 0.3) / 0.5) * (1.0 - out);
-    // Progress fills cell by cell; the newest one glows.
-    for i in 0..n {
-        let f = (k * n as f32 - i as f32).clamp(0.0, 1.0);
-        let head = f * (1.0 - ((k * n as f32 - i as f32 - 1.0) / 4.0).clamp(0.0, 1.0));
-        let q = Rect::from_min_size(pos2(c.x - w / 2.0 + i as f32 * (cw + gap), y), vec2(cw, 9.0));
-        p.rect_filled(q, 0.0, fade(mix(mix(RAISED, Color32::from_gray(210), f), HOT, if k < 1.0 { head } else { 0.0 }), a));
-    }
-    p.text(pos2(c.x - w / 2.0, y + 26.0), Align2::LEFT_CENTER, what, font(13.0), fade(DIM, a));
-    p.text(pos2(c.x + w / 2.0, y + 26.0), Align2::RIGHT_CENTER, format!("{:>3.0}%", k * 100.0), mono(12.0), fade(TEXT, a));
+    let w = (r.width() * 0.5).min(460.0);
+    let side = (r.height() * 0.30).min(150.0);
+    logo(p, tex, Rect::from_center_size(pos2(c.x, c.y - side * 0.55), Vec2::splat(side)), 1.0, 0.0, fade(Color32::WHITE, a));
+    p.text(pos2(c.x, c.y + side * 0.1), Align2::CENTER_CENTER, "RUFORMA STUDIO", wide(22.0), fade(Color32::WHITE, a));
+    // One wide outlined bar that fills from the left.
+    let bar = Rect::from_center_size(pos2(c.x, (c.y + side * 0.65).min(r.bottom() - 24.0)), vec2(w, 18.0));
+    p.rect_stroke(bar, 0.0, Stroke::new(2.0, fade(Color32::WHITE, a)), StrokeKind::Inside);
+    let inner = bar.shrink(4.0);
+    p.rect_filled(Rect::from_min_size(inner.min, vec2(inner.width() * k, inner.height())), 0.0, fade(Color32::WHITE, a));
     ui.ctx().request_repaint();
     t > LOAD_TIME + 0.55 && done >= 1.0
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum MenuAct { New(Start), Open, Import, Recent(String), Link, About, Quit }
+pub enum MenuAct { New(Start), Open, Import, Recent(String), Link, About, Update, Quit }
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[allow(dead_code)]
 pub enum Start { Cube, Empty, Sculpt, Vfx, Dummy }
@@ -117,8 +112,8 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
         logo(&p, tex, Rect::from_min_size(bar.min + vec2(10.0, 8.0), Vec2::splat(44.0)), 1.0, 0.0, Color32::WHITE);
         p.text(bar.min + vec2(60.0, 30.0), Align2::LEFT_CENTER, "RuForma Studio", bold(if low { 13.0 } else { 16.0 }), TEXT);
     }
-    let rows = [(ph::SQUARES_FOUR, "Designs", None), (ph::FOLDER_OPEN, "Open", Some(MenuAct::Open)), (ph::DOWNLOAD_SIMPLE, "Import", Some(MenuAct::Import)), (ph::PLUGS_CONNECTED, "AI", Some(MenuAct::Link)), (ph::INFO, "Terms", Some(MenuAct::About)), (ph::POWER, "Quit", Some(MenuAct::Quit))];
-    let n = if crate::files::MOBILE { 5 } else { 6 };
+    let rows = [(ph::SQUARES_FOUR, "Designs", None), (ph::FOLDER_OPEN, "Open", Some(MenuAct::Open)), (ph::DOWNLOAD_SIMPLE, "Import", Some(MenuAct::Import)), (ph::PLUGS_CONNECTED, "AI", Some(MenuAct::Link)), (ph::INFO, "Terms", Some(MenuAct::About)), (ph::ARROWS_CLOCKWISE, "Update", Some(MenuAct::Update)), (ph::POWER, "Quit", Some(MenuAct::Quit))];
+    let n = if crate::files::MOBILE { 6 } else { 7 };
     for (i, (g, s, a)) in rows.into_iter().take(n).enumerate() {
         let here = a.is_none();
         let rc = if narrow { Rect::from_min_size(pos2(bar.left() + i as f32 * bar.width() / n as f32, bar.top()), vec2(bar.width() / n as f32, bar.height())) } else { Rect::from_min_size(bar.min + vec2(8.0, 66.0 + i as f32 * 44.0), vec2(bar.width() - 16.0, 40.0)) };

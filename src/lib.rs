@@ -1,6 +1,6 @@
 #![allow(clippy::too_many_arguments, float_literal_f32_fallback)]
 mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
-mod ribbon; mod about; mod sfx; mod skin; mod drive; mod motor; mod rig; mod clips; mod tex; mod forge; mod craft; mod media; mod video; #[rustfmt::skip] mod aac_tables; mod sculpt; #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] mod soft; mod sound; mod theme; mod timeline; mod vfx; mod viewport;
+mod ribbon; mod update; mod about; mod sfx; mod skin; mod drive; mod motor; mod rig; mod clips; mod tex; mod forge; mod craft; mod media; mod video; #[rustfmt::skip] mod aac_tables; mod sculpt; #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] mod soft; mod sound; mod theme; mod timeline; mod vfx; mod viewport;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile;
 
@@ -1031,9 +1031,9 @@ impl App {
             Stage::Loading => {
                 let ready = self.rd.is_some() || self.step >= 1000;
                 let skip = t > 0.4 && ready && ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(Key::Escape) || i.key_pressed(Key::Space));
-                let what = if !ready { "Preparing graphics" } else if t < screens::LOAD_TIME { "Setting up your workspace" } else { "Ready" };
+                let logo = self.logo.id();
                 let mut fin = false;
-                full.show(ctx, |ui| fin = screens::loading(ui, t, if ready { 1.0 } else { 0.4 }, what));
+                full.show(ctx, |ui| fin = screens::loading(ui, logo, t, if ready { 1.0 } else { 0.4 }));
                 if fin || skip {
                     self.go(Stage::Menu, now);
                     self.reopen(now);
@@ -1049,6 +1049,7 @@ impl App {
                     Some(MenuAct::Recent(p)) => self.open(Path::new(&p), now),
                     Some(MenuAct::Link) => self.link_open = true,
                     Some(MenuAct::About) => about::open(ctx),
+                    Some(MenuAct::Update) => update::check(ctx),
                     Some(MenuAct::Quit) => self.after(After::Quit, ctx, now),
                     None => {}
                 }
@@ -1063,7 +1064,7 @@ impl App {
         self.agent(ctx, now);
         if self.stage == Stage::Editor { self.link_window(ctx); }
         if self.stage != Stage::Loading { self.knock(ctx, now); }
-        if self.stage != Stage::Loading { self.about_window(ctx); }
+        if self.stage != Stage::Loading { self.about_window(ctx); update::window(ctx); }
         self.sounds(ctx, now, toasts);
     }
 }

@@ -30,10 +30,23 @@ public final class MainActivity extends Activity {
         scratch = new File(getCacheDir(), "scratch");
         Core.init(getApplicationContext(), new File(getFilesDir(), "settings").getPath(), projects.getPath(), scratch.getPath());
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
         screen = new Screen();
         setContentView(screen);
         screen.requestFocus();
     }
+    /** Hides the status and navigation bars. A swipe from the edge shows them for a moment. */
+    private void immerse() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) { c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); c.hide(WindowInsets.Type.systemBars()); }
+        } else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+    @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) immerse(); }
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putString("giving", giving); }
     /** An AI may go on building once RuForma Studio is off the screen. Set by the drawing thread. */
     private volatile boolean stay;
@@ -135,7 +148,7 @@ public final class MainActivity extends Activity {
 
         @Override public WindowInsets onApplyWindowInsets(WindowInsets i) {
             if (Build.VERSION.SDK_INT >= 30) {
-                Insets a = i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                Insets a = i.getInsets(WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 l = a.left; t = a.top; r = a.right; b = a.bottom;
                 size();
             }

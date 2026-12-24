@@ -9,13 +9,15 @@ pub struct Camera {
     pub pitch: f32,
     pub ortho: bool,
     pub fov: f32,
+    /// Extra width of view while moving fast, which eases away on stopping.
+    pub kick: f32,
     /// Width over height of the view, or 0 until it is first shown.
     aspect: f32,
     /// Where an animated move is heading: target, distance, yaw, pitch.
     goal: Option<(Vec3, f32, f32, f32)>,
 }
 impl Default for Camera {
-    fn default() -> Self { Camera { target: Vec3::ZERO, dist: 11.0, yaw: -0.9, pitch: 0.48, ortho: false, fov: 0.72, aspect: 0.0, goal: None } }
+    fn default() -> Self { Camera { target: Vec3::ZERO, dist: 11.0, yaw: -0.9, pitch: 0.48, ortho: false, fov: 0.72, kick: 0.0, aspect: 0.0, goal: None } }
 }
 impl Camera {
     pub fn forward(&self) -> Vec3 { let (sp, cp) = self.pitch.sin_cos(); let (sy, cy) = self.yaw.sin_cos(); -Vec3::new(cp * cy, cp * sy, sp) }
@@ -29,14 +31,14 @@ impl Camera {
             let d = self.dist.max(1.0) * 40.0 + 200.0;
             Mat4::orthographic_rh_gl(-h * aspect, h * aspect, -h, h, -d, d)
         } else {
-            Mat4::perspective_rh_gl(self.fov, aspect, (self.dist * 0.01).clamp(0.001, 1.0), self.dist * 60.0 + 500.0)
+            Mat4::perspective_rh_gl(self.fov + self.kick, aspect, (self.dist * 0.01).clamp(0.001, 1.0), self.dist * 60.0 + 500.0)
         };
         p * v
     }
     /// Screen point (0..size, y down) to a ray.
     pub fn ray(&self, p: Vec2, size: Vec2) -> (Vec3, Vec3) {
         let n = Vec2::new(p.x / size.x * 2.0 - 1.0, 1.0 - p.y / size.y * 2.0);
-        let t = (self.fov * 0.5).tan();
+        let t = ((self.fov + if self.ortho { 0.0 } else { self.kick }) * 0.5).tan();
         let a = size.x / size.y;
         let off = self.right() * n.x * a + self.up() * n.y;
         if self.ortho { (self.eye() + off * t * self.dist - self.forward() * self.dist * 20.0, self.forward()) } else { (self.eye(), (self.forward() + off * t).normalize()) }
@@ -48,7 +50,7 @@ impl Camera {
     /// World units per pixel at `p`.
     pub fn px(&self, p: Vec3, h: f32) -> f32 {
         let d = if self.ortho { self.dist } else { (p - self.eye()).dot(self.forward()).max(0.01) };
-        2.0 * d * (self.fov * 0.5).tan() / h
+        2.0 * d * ((self.fov + if self.ortho { 0.0 } else { self.kick }) * 0.5).tan() / h
     }
     pub fn orbit(&mut self, d: Vec2) {
         self.goal = None;
@@ -75,7 +77,7 @@ impl Camera {
         if v == Vec3::ZERO { return; }
         self.goal = None;
         let f = Vec3::new(-self.yaw.cos(), -self.yaw.sin(), 0.0);
-        self.target += (self.right() * v.x + f * v.y + Vec3::Z * v.z) * dt * self.dist.max(0.5) * 0.9;
+        self.target += (self.right() * v.x + f * v.y + Vec3::Z * v.z) * dt * self.dist.max(0.5) * 1.9;
     }
     pub fn view(&mut self, yaw: f32, pitch: f32) {
         let mut y = yaw;

@@ -50,9 +50,51 @@ impl View {
                 rd.lock().unwrap().paint(p.gl(), &f, [v.left_px, v.from_bottom_px, v.width_px, v.height_px], p.intermediate_fbo().or_else(|| unsafe { p.gl().get_parameter_framebuffer(egui_glow::glow::DRAW_FRAMEBUFFER_BINDING) }));
             })) });
         }
+        self.flare(ui, ed, r);
         self.overlays(ui, ed, &resp, r);
         act = act.or(self.hud(ui, ed, r, dt));
         act
+    }
+
+    /// Glare and lens reflections while the sun is in view and nothing stands in front of it.
+    fn flare(&self, ui: &Ui, ed: &mut Editor, r: Rect) {
+        let sky = ed.scene.sky;
+        if ed.cam.ortho || ed.shading == Shading::Wire || sky.time <= 6.2 || sky.time >= 17.8 { return; }
+        let Some(s) = ed.cam.project(ed.cam.eye() + sky.day().dir * 1000.0, self.size) else { return };
+        if s.x < 0.0 || s.y < 0.0 || s.x > self.size.x || s.y > self.size.y || ed.pick_obj(s, self.size).is_some() { return; }
+        let p = ui.painter().with_clip_rect(r);
+        let (sun, mid, h) = (e(s, r), r.center(), r.height());
+        // Fade out towards the edges of the screen.
+        let edge = (s.x.min(self.size.x - s.x).min(s.y).min(self.size.y - s.y) / (h * 0.12)).clamp(0.0, 1.0);
+        let k = edge * sky.sun.min(1.5);
+        let light = |at: Pos2, rad: f32, c: [f32; 3], a: f32| {
+            let col = Color32::from_rgba_premultiplied((c[0] * a * k).min(255.0) as u8, (c[1] * a * k).min(255.0) as u8, (c[2] * a * k).min(255.0) as u8, 0);
+            let mut m = Mesh::default();
+            m.colored_vertex(at, col);
+            for i in 0..32 { m.colored_vertex(at + Vec2::angled(i as f32 / 32.0 * std::f32::consts::TAU) * rad, Color32::TRANSPARENT); }
+            for i in 0..32 { m.add_triangle(0, 1 + i, 1 + (i + 1) % 32); }
+            p.add(m);
+        };
+        light(sun, h * 0.45, [255.0, 214.0, 150.0], 0.32);
+        light(sun, h * 0.13, [255.0, 240.0, 210.0], 0.75);
+        // Thin rays.
+        for i in 0..6 {
+            let d = Vec2::angled(i as f32 / 6.0 * std::f32::consts::TAU + 0.35) * h * 0.24;
+            let mut m = Mesh::default();
+            let c = (70.0 * k).min(255.0) as u8;
+            let n = vec2(-d.y, d.x).normalized() * 1.6;
+            m.colored_vertex(sun + n, Color32::from_rgba_premultiplied(c, c, c, 0));
+            m.colored_vertex(sun - n, Color32::from_rgba_premultiplied(c, c, c, 0));
+            m.colored_vertex(sun + d, Color32::TRANSPARENT);
+            m.add_triangle(0, 1, 2);
+            p.add(m);
+        }
+        // Reflections inside the lens line up through the middle.
+        for (at, size, col, a) in [(0.45, 0.035, [120.0, 200.0, 255.0], 0.30), (0.8, 0.018, [255.0, 190.0, 120.0], 0.45), (1.25, 0.06, [150.0, 255.0, 190.0], 0.16), (1.6, 0.028, [190.0, 150.0, 255.0], 0.30), (2.0, 0.11, [255.0, 170.0, 130.0], 0.10)] {
+            let c = sun + (mid - sun) * at;
+            light(c, h * size * 1.4, col, a);
+            p.circle_stroke(c, h * size, Stroke::new(1.0, Color32::from_rgba_premultiplied((col[0] * a * k * 0.3) as u8, (col[1] * a * k * 0.3) as u8, (col[2] * a * k * 0.3) as u8, 0)));
+        }
     }
 
     fn input(&mut self, ui: &mut Ui, ed: &mut Editor, resp: &Response, r: Rect, dt: f32, keys: bool) {
@@ -124,8 +166,13 @@ impl View {
             ui.ctx().request_repaint();
             want = V3::ZERO;
         }
-        self.vel = self.vel.lerp(want.clamp_length_max(1.5), 1.0 - (-dt * 12.0).exp());
+        self.vel = self.vel.lerp(want.clamp_length_max(1.5), 1.0 - (-dt * 8.0).exp());
         if self.vel.length() > 0.004 { ed.cam.fly(self.vel, dt); ui.ctx().request_repaint(); } else { self.vel = V3::ZERO; }
+
+        // The view widens with speed and draws back in on stopping.
+        let wide = self.vel.length().min(1.0) * 0.24;
+        ed.cam.kick += (wide - ed.cam.kick) * (1.0 - (-dt * 5.0).exp());
+        if (ed.cam.kick - wide).abs() > 0.001 { ui.ctx().request_repaint(); } else { ed.cam.kick = wide; }
 
         // Sculpt strokes start on touch-down, not after a drag threshold.
         if ed.mode == Mode::Sculpt {
