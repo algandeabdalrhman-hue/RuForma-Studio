@@ -83,10 +83,66 @@ public final class MainActivity extends Activity {
                     startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, new File(v).getName()), GIVE);
                     break;
                 case "copy": ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("RuForma Studio", v)); break;
+                case "update": downloadUpdate(v); break;
                 case "url": startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(v))); break;
                 case "home": moveTaskToBack(true); break;
             }
         } catch (ActivityNotFoundException e) { say("This phone has no app for that"); }
+    }
+    private boolean updating;
+    private void downloadUpdate(String url) {
+        if (updating) return;
+        Uri source = Uri.parse(url);
+        if (!"https".equals(source.getScheme()) || !"github.com".equals(source.getHost()) ||
+            source.getPath() == null || !source.getPath().startsWith("/imnotnathan99-dev/RuForma-Studio/releases/download/") || !source.getPath().endsWith(".apk")) {
+            say("Invalid update address"); return;
+        }
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            new android.app.AlertDialog.Builder(this).setTitle("Allow updates")
+                .setMessage("Android requires permission to install updates from RuForma. Enable it, then tap Download update again.")
+                .setPositiveButton("Settings", (d,w) -> startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))))
+                .setNegativeButton("Cancel", null).show(); return;
+        }
+        updating = true;
+        android.app.ProgressDialog progress = new android.app.ProgressDialog(this);
+        progress.setTitle("Downloading RuForma update"); progress.setMessage("Please keep the app open.");
+        progress.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL); progress.setMax(100); progress.setIndeterminate(true); progress.setCancelable(false); progress.show();
+        new Thread(() -> {
+            File apk = new File(getCacheDir(), "ruforma-update.apk");
+            int sessionId = -1;
+            android.content.pm.PackageInstaller installer = getPackageManager().getPackageInstaller();
+            try {
+                java.net.HttpURLConnection connection = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                connection.setConnectTimeout(20000); connection.setReadTimeout(30000);
+                try {
+                    if (connection.getResponseCode() != 200) throw new IOException("Download failed");
+                    long total = connection.getContentLengthLong(), count = 0;
+                    try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(apk)) {
+                        byte[] buffer = new byte[65536]; int n;
+                        while ((n = in.read(buffer)) != -1) {
+                            count += n; if (count > 536870912L) throw new IOException("Update too large"); out.write(buffer, 0, n);
+                            if (total > 0) { final int percent = (int)(count * 100 / total); hands.post(() -> { progress.setIndeterminate(false); progress.setProgress(percent); }); }
+                        }
+                    }
+                    if (total > 0 && count != total) throw new IOException("Incomplete download");
+                } finally { connection.disconnect(); }
+                android.content.pm.PackageInfo candidate = getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
+                android.content.pm.PackageInfo current = getPackageManager().getPackageInfo(getPackageName(), 0);
+                if (candidate == null || !getPackageName().equals(candidate.packageName) || candidate.versionCode <= current.versionCode) throw new IOException("Invalid or older update");
+                android.content.pm.PackageInstaller.SessionParams params = new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                params.setAppPackageName(getPackageName()); params.setSize(apk.length());
+                sessionId = installer.createSession(params);
+                try (android.content.pm.PackageInstaller.Session session = installer.openSession(sessionId); InputStream in = new FileInputStream(apk)) {
+                    try (OutputStream out = session.openWrite("base.apk", 0, apk.length())) { copy(in, out); session.fsync(out); }
+                    Intent callback = new Intent(this, UpdateReceiver.class);
+                    int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                    session.commit(PendingIntent.getBroadcast(this, sessionId, callback, flags).getIntentSender());
+                }
+            } catch (Exception e) {
+                if (sessionId >= 0) try { installer.abandonSession(sessionId); } catch (Exception ignored) {}
+                say("Update failed: " + e.getMessage());
+            } finally { apk.delete(); hands.post(() -> { updating = false; if (!isFinishing() && !isDestroyed()) progress.dismiss(); }); }
+        }).start();
     }
     private void pick(int code, String type, boolean many) {
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many).putExtra(Intent.EXTRA_MIME_TYPES, code == SONG ? new String[] {"audio/*", "video/*"} : code == REFERENCE ? new String[] {"image/*", "video/*"} : new String[] {type}), code);

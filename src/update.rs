@@ -22,7 +22,7 @@ fn ask() -> Result<State, String> {
     let tag = v["tag_name"].as_str().ok_or("GitHub sent no version")?;
     if numbers(tag) <= numbers(env!("CARGO_PKG_VERSION")) { return Ok(State::Latest); }
     let apk = if cfg!(target_os = "android") { v["assets"].as_array().and_then(|l| l.iter().find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(".apk")))).and_then(|a| a["browser_download_url"].as_str()) } else { None };
-    let url = apk.or(v["html_url"].as_str()).ok_or("The release has no download")?;
+    let url = if cfg!(target_os = "android") { apk.ok_or("The Android APK is not published yet")? } else { v["html_url"].as_str().ok_or("The release has no download")? };
     Ok(State::New(tag.to_string(), url.to_string()))
 }
 
@@ -52,8 +52,13 @@ pub(crate) fn window(ctx: &Context) {
             State::Failed(e) => { ui.label(RichText::new(e).color(DIM)); }
             State::New(tag, url) => {
                 ui.label(format!("{tag} is ready."));
-                if primary(ui, "Download update").clicked() { ctx.open_url(OpenUrl { url: url.clone(), new_tab: true }); }
-                ui.label(RichText::new("Open the file when it finishes to install it.").color(DIM));
+                if primary(ui, "Download update").clicked() {
+                    #[cfg(target_os = "android")]
+                    crate::mobile::ask(format!("update:{url}"));
+                    #[cfg(not(target_os = "android"))]
+                    ctx.open_url(OpenUrl { url: url.clone(), new_tab: true });
+                }
+                ui.label(RichText::new(if cfg!(target_os = "android") { "Save your work first. Confirm installation when Android asks." } else { "Open the release to install the update." }).color(DIM));
             }
             State::Closed => {}
         }
