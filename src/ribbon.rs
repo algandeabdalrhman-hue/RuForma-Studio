@@ -79,7 +79,7 @@ impl App {
                     let (r, s) = ui.allocate_exact_size(vec2(58.0, h), Sense::click());
                     if on { ui.painter().rect_filled(r, 4.0, Color32::WHITE); } else if s.hovered() { ui.painter().rect_filled(r, 4.0, HOVER); }
                     let col = if on { Color32::BLACK } else if matches!(item, Cmd(C::Delete, _)) { RED } else { TEXT };
-                    glyph(ui.painter(), r.center() - vec2(0.0, 8.0), glyph_, 21.0, col);
+                    glyph(ui.painter(), r.center() - vec2(0.0, 8.0), glyph_, 21.0, if on { col } else { match name { "Delete" => RED, "Part" | "Add" => Color32::from_rgb(100,220,150), "Move" | "Scale" | "Rotate" => Color32::from_rgb(100,180,255), "Import" | "Export" => Color32::from_rgb(245,185,65), _ => Color32::from_rgb(185,155,245) } });
                     ui.painter().text(r.center() + vec2(0.0, h * 0.5 - 11.0), Align2::CENTER_CENTER, name, font(11.0), col);
                     s.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
                     if s.clicked() { match item { Cmd(c, _) => *act = Some(c), T(t, _) => self.ed.tool = t, Sep => {} } }

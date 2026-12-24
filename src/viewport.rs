@@ -75,8 +75,9 @@ impl View {
             for i in 0..32 { m.add_triangle(0, 1 + i, 1 + (i + 1) % 32); }
             p.add(m);
         };
-        light(sun, h * 0.45, [255.0, 214.0, 150.0], 0.32);
-        light(sun, h * 0.13, [255.0, 240.0, 210.0], 0.75);
+        light(sun, h * 0.55, [255.0, 224.0, 175.0], 0.42);
+        light(sun, h * 0.16, [255.0, 240.0, 210.0], 0.85);
+        light(sun, h * 0.035, [255.0, 250.0, 235.0], 1.0);
         // Thin rays.
         for i in 0..6 {
             let d = Vec2::angled(i as f32 / 6.0 * std::f32::consts::TAU + 0.35) * h * 0.24;
@@ -170,7 +171,7 @@ impl View {
         if self.vel.length() > 0.004 { ed.cam.fly(self.vel, dt); ui.ctx().request_repaint(); } else { self.vel = V3::ZERO; }
 
         // The view widens with speed and draws back in on stopping.
-        let wide = self.vel.length().min(1.0) * 0.24;
+        let wide = self.vel.length().min(1.0) * 0.10;
         ed.cam.kick += (wide - ed.cam.kick) * (1.0 - (-dt * 5.0).exp());
         if (ed.cam.kick - wide).abs() > 0.001 { ui.ctx().request_repaint(); } else { ed.cam.kick = wide; }
 
@@ -376,22 +377,11 @@ impl View {
             if held { if let Some(p) = s.interact_pointer_pos() { let d = (p - c) / (rad - 14.0); let d = if d.length() > 1.0 { d.normalized() } else { d }; self.stick = V2::new(d.x, d.y); } } else { self.stick *= (-dt * 18.0).exp(); if self.stick.length() < 0.01 { self.stick = V2::ZERO; } }
             if self.stick != V2::ZERO { ctx.request_repaint(); }
             let p = ui.painter();
-            p.circle(c, rad, Color32::from_black_alpha(200), Stroke::new(1.5, Color32::from_gray(70)));
-            p.circle_filled(c + vec2(self.stick.x, self.stick.y) * (rad * 0.57), rad * 0.43, Color32::from_gray(if held { 235 } else { 150 }));
+            p.circle_stroke(c, rad, Stroke::new(2.0, Color32::from_white_alpha(210)));
+            p.circle_stroke(c + vec2(self.stick.x, self.stick.y) * (rad * 0.57), rad * 0.30, Stroke::new(2.0, Color32::from_white_alpha(if held { 255 } else { 160 })));
             s.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Move joystick"));
             if !held { s.on_hover_text("Drag to move around\nArrow keys work too"); }
-            ui.vertical(|ui| {
-                ui.add_space(rad - 36.0);
-                self.lift = 0.0;
-                for (g, d, t) in [(ph::ARROW_UP, 1.0, "Go up (Page Up)"), (ph::ARROW_DOWN, -1.0, "Go down (Page Down)")] {
-                    let (q, s) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click_and_drag());
-                    let on = s.is_pointer_button_down_on();
-                    if on { self.lift = d; ctx.request_repaint(); }
-                    ui.painter().circle(q.center(), 16.0, if on { Color32::from_gray(235) } else { Color32::from_black_alpha(200) }, Stroke::new(1.5, Color32::from_gray(70)));
-                    ui.painter().text(q.center(), Align2::CENTER_CENTER, g, font(16.0), if on { Color32::BLACK } else { Color32::from_gray(200) });
-                    s.on_hover_text(t);
-                }
-            });
+            self.lift = 0.0;
         })); }
         // Driving
         if ed.ride.is_some() || ed.scene.car.is_some() && ed.mode == Mode::Object && !self.no_stick {

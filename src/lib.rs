@@ -454,7 +454,7 @@ impl App {
         let small = ctx.screen_rect().width() < 900.0;
         // A phone on its side gets the computer's layout; upright keeps its bottom bars.
         if !(side && typing) { self.ribbon(ctx, &mut act); }
-        if phone && !side { self.phone_bars(ctx, &mut act); } else if !phone { self.status(ctx); }
+        if phone && (!side || ctx.screen_rect().width() < 820.0) { self.phone_bars(ctx, &mut act); } else if !phone { self.status(ctx); }
         self.ed.tick_anim(ctx.input(|i| i.stable_dt).min(0.1));
         if !(self.ed.anim && self.ed.play) && !std::mem::take(&mut self.ed.going).is_empty() { self.sound.hush(); }
         if self.ed.anim && (!phone || side || self.sheet.is_none()) && !(side && typing) { self.time.show(ctx, &mut self.ed, phone); }
@@ -462,9 +462,9 @@ impl App {
         let edge = |m: Margin| egui::Frame::new().fill(PANEL).inner_margin(m);
         let wide = !phone || side;
         if wide && self.ed.mode != Mode::Object { SidePanel::left("rail").exact_width(70.0).resizable(false).frame(edge(Margin { left: 5, right: 5, top: 8, bottom: 8 })).show(ctx, |ui| if let Some(c) = self.view.rail(ui, &mut self.ed, false, false) { act = Some(c); }); }
-        let docks = self.side && wide && (phone || !small);
+        let docks = self.side && wide && (!phone || ctx.screen_rect().width() >= 820.0) && (phone || !small);
         if docks {
-            SidePanel::left("explorer").exact_width(if phone { 170.0 } else { 230.0 }).resizable(false).frame(edge(Margin::same(8))).show(ctx, |ui| self.panels.explorer(ui, &mut self.ed));
+            SidePanel::left("explorer").exact_width(if phone { 150.0 } else { 230.0 }).resizable(false).frame(edge(Margin::same(8))).show(ctx, |ui| self.panels.explorer(ui, &mut self.ed));
         }
         self.panels.split = true;
         SidePanel::right("side").default_width(if phone { 230.0 } else { 300.0 }).width_range(if phone { 210.0..=260.0 } else { 268.0..=460.0 }).frame(edge(Margin::same(if phone { 8 } else { 12 }))).show_animated(ctx, docks, |ui| { if let Some(c) = self.panels.show(ui, &mut self.ed, false) { act = Some(c); } });

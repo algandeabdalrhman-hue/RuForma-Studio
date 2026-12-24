@@ -17,7 +17,7 @@ pub struct Camera {
     goal: Option<(Vec3, f32, f32, f32)>,
 }
 impl Default for Camera {
-    fn default() -> Self { Camera { target: Vec3::ZERO, dist: 11.0, yaw: -0.9, pitch: 0.48, ortho: false, fov: 0.72, kick: 0.0, aspect: 0.0, goal: None } }
+    fn default() -> Self { Camera { target: Vec3::ZERO, dist: 11.0, yaw: -0.9, pitch: 0.32, ortho: false, fov: 0.90, kick: 0.0, aspect: 0.0, goal: None } }
 }
 impl Camera {
     pub fn forward(&self) -> Vec3 { let (sp, cp) = self.pitch.sin_cos(); let (sy, cy) = self.yaw.sin_cos(); -Vec3::new(cp * cy, cp * sy, sp) }

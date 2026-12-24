@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sky { /** Hour of the day. */ pub time: f32, pub sun: f32, pub shadows: bool, pub base: bool }
-impl Default for Sky { fn default() -> Self { Sky { time: 14.0, sun: 1.0, shadows: true, base: true } } }
+impl Default for Sky { fn default() -> Self { Sky { time: 13.0, sun: 1.25, shadows: true, base: true } } }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Bulb { Point, Spot }
@@ -35,8 +35,8 @@ impl Sky {
         let (day, dusk) = (step(-0.12, 0.3, s), (-(s / 0.22).powi(2)).exp());
         let (dir, sun) = if s > 0.0 { (v(a.cos() * 0.75, -0.45, s.max(0.05)), v(1.3, 0.5, 0.18).lerp(v(1.0, 0.95, 0.86), step(0.0, 0.5, s)) * step(0.0, 0.12, s) * self.sun) } else { (v(0.4, -0.5, 0.9), v(0.05, 0.07, 0.13) * step(0.0, 0.12, -s) * self.sun) };
         Day {
-            dir: dir.normalize(), sun, up: v(0.03, 0.04, 0.075).lerp(v(0.40, 0.45, 0.52), day), down: v(0.015, 0.016, 0.022).lerp(v(0.21, 0.20, 0.19), day),
-            top: v(0.004, 0.006, 0.018).lerp(v(0.16, 0.40, 0.90), day), low: v(0.012, 0.018, 0.04).lerp(v(0.68, 0.84, 1.0), day).lerp(v(0.85, 0.36, 0.14), dusk * 0.65),
+            dir: dir.normalize(), sun, up: v(0.03, 0.04, 0.075).lerp(v(0.27, 0.34, 0.46), day), down: v(0.015, 0.016, 0.022).lerp(v(0.21, 0.20, 0.19), day),
+            top: v(0.004, 0.006, 0.018).lerp(v(0.065, 0.25, 0.72), day), low: v(0.012, 0.018, 0.04).lerp(v(0.58, 0.76, 0.95), day).lerp(v(0.85, 0.36, 0.14), dusk * 0.65),
         }
     }
 }

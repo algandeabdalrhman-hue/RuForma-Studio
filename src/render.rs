@@ -112,9 +112,10 @@ const SUN_PX: i32 = 2048;
 struct Ms { fb: glow::Framebuffer, col: glow::Renderbuffer, dep: glow::Renderbuffer, rfb: glow::Framebuffer, tex: glow::Texture, w: i32, h: i32 }
 
 /// Sun with soft shadows, sky light and lamps. All in linear light.
-const LIGHT: &str = "uniform vec3 sund, sunc, ambu, ambd; uniform highp sampler2DShadow sm; uniform mat4 smat; uniform bool sh; uniform float soff; uniform int nl; uniform vec4 lp[8], lc[8]; uniform vec3 ld[8];
-float shade(vec3 p, vec3 n){ if(!sh) return 1.; vec3 c=(smat*vec4(p+n*soff,1.)).xyz*.5+.5; if(c.x<0.||c.y<0.||c.x>1.||c.y>1.||c.z<0.) return 1.; c.z=min(c.z,.9995)-.0004;
-  float s=0.; for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) s+=texture(sm,vec3(c.xy+vec2(x,y)/2048.,c.z)); return s/9.; }
+const LIGHT: &str = "vec3 film(vec3 x){ x=max(x,vec3(0.)); return pow(clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.),vec3(1./2.2)); }
+uniform vec3 sund, sunc, ambu, ambd; uniform highp sampler2DShadow sm; uniform mat4 smat; uniform bool sh; uniform float soff; uniform int nl; uniform vec4 lp[8], lc[8]; uniform vec3 ld[8];
+float shade(vec3 p, vec3 n){ if(!sh) return 1.; vec3 c=(smat*vec4(p+n*soff,1.)).xyz*.5+.5; if(c.x<0.||c.y<0.||c.x>1.||c.y>1.||c.z<0.) return 1.; if(c.z>1.) return 1.; c.z=min(c.z,.9995)-.00025;
+  float s=0.; for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) s+=texture(sm,vec3(c.xy+vec2(x,y)*1.65/2048.,c.z)); return s/9.; }
 vec3 lamps(vec3 p, vec3 n){ vec3 c=vec3(0.); for(int i=0;i<nl;i++){ vec3 d=lp[i].xyz-p; float q=dot(d,d)/(lp[i].w*lp[i].w); if(q>=1.) continue; d=normalize(d); float k=(1.-q)*(1.-q)*max(dot(n,d),0.); if(lc[i].w>-1.5) k*=smoothstep(lc[i].w,mix(lc[i].w,1.,.25),dot(-d,ld[i])); c+=lc[i].rgb*k; } return c; }
 vec3 amb(vec3 n){ return mix(ambd,ambu,n.z*.5+.5); }
 ";
@@ -122,20 +123,20 @@ const SKY_F: &str = "in vec3 a,b; uniform vec3 top, low, sund, sunc; out vec4 o;
 float hash(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x), mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x), f.y); }
 float fbm(vec2 p){ float v=0., k=.5; for(int i=0;i<5;i++){ v+=k*noise(p); p=p*2.03+vec2(17.1,9.2); k*=.5; } return v; }
-void main(){ vec3 d=normalize(b-a); vec3 c=mix(low,top,pow(clamp(d.z,0.,1.),.55)); float s=max(dot(d,sund),0.);
+void main(){ vec3 d=normalize(b-a); vec3 c=mix(low,top,pow(clamp(d.z,0.,1.),.38)); float s=max(dot(d,sund),0.);
   vec2 q=d.xy/(max(d.z,0.)+.16)*1.7+vec2(3.7,1.3); float n=fbm(q);
-  float cl=smoothstep(.50,.76,n)*smoothstep(.0,.12,d.z);
+  float cl=smoothstep(.56,.81,n)*smoothstep(.0,.18,d.z);
   vec3 cc=low*.55+sunc*(.55+.35*pow(s,8.))-vec3(.10)*smoothstep(.62,.85,n)*sunc.g;
   c=mix(c,cc,cl*.85);
-  c+=sunc*(smoothstep(.99955,.99975,s)*6.*(1.-cl*.8)+pow(s,900.)*1.5*(1.-cl*.5)+pow(s,48.)*.22+pow(s,6.)*.06);
+  c+=sunc*(smoothstep(.99955,.99975,s)*6.*(1.-cl*.8)+pow(s,900.)*1.5*(1.-cl*.5)+pow(s,48.)*.32+pow(s,6.)*.09);
   o=vec4(pow(min(c,vec3(1.)),vec3(1./2.2)),1.); }";
 /// Half the width of the baseplate, and the size of one square.
 pub const PLATE: f32 = 1024.0;
 const PLATE_V: &str = "uniform mat4 vp; out vec3 wp; void main(){ vec2 q=vec2((gl_VertexID&1)==0?-1.:1.,(gl_VertexID&2)==0?-1.:1.); wp=vec3(q*SIZE,0.); gl_Position=vp*vec4(wp,1.); }";
 const PLATE_F: &str = "in vec3 wp; uniform vec3 eye, low; uniform float fog; out vec4 o;
 void main(){ vec2 p=wp.xy/2.; vec2 w=max(fwidth(p),vec2(1e-4)); vec2 i=2.*(abs(fract((p-.5*w)*.5)-.5)-abs(fract((p+.5*w)*.5)-.5))/w; float k=.5-.5*i.x*i.y;
-  vec3 n=vec3(0.,0.,1.); vec3 c=mix(vec3(.235),vec3(.40),k)*(amb(n)+sunc*max(sund.z,0.)*shade(wp,n)+lamps(wp,n));
-  float d=length(wp-eye)/fog; c=mix(c,low,1.-exp(-d*d)); o=vec4(pow(min(c,vec3(1.)),vec3(1./2.2)),1.); }";
+  vec3 n=vec3(0.,0.,1.); vec2 line=abs(fract(p-.5)-.5)/w; float seam=1.-smoothstep(.55,1.35,min(line.x,line.y)); float grain=fract(sin(dot(floor(wp.xy*48.),vec2(12.9898,78.233)))*43758.5453); grain=mix(grain,.5,smoothstep(.015,.08,max(w.x,w.y))); vec3 albedo=mix(vec3(.19,.20,.22),vec3(.30,.31,.33),k)*(1.-seam*.16)*( .97+.06*grain); vec3 c=albedo*(amb(n)+sunc*max(sund.z,0.)*shade(wp,n)+lamps(wp,n));
+  float d=length(wp-eye)/fog; c=mix(c,low,1.-exp(-d*d)); o=vec4(film(c),1.); }";
 const LIT_V: &str = "layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 uv; layout(location=3) in float mk;
 uniform mat4 vp, model; uniform mat3 nm; out vec3 wp, wn; out vec2 vuv; out float vmk;
 void main(){ vec4 w = model*vec4(p,1.); wp=w.xyz; wn=nm*n; vuv=uv; vmk=mk; gl_Position=vp*w; }";
@@ -163,7 +164,7 @@ void main(){
     vec3 a=pow(base.rgb,vec3(2.2)); float k=max(dot(N,sund),0.), s=k>0.?shade(wp,N):0.;
     // A little light from the viewer keeps faces turned from the sun readable.
     c=a*(amb(N)+sunc*k*s+lamps(wp,N)+ambu*.22*max(dot(N,V),0.)+mre.z)+sunc*s*.05*pow(max(dot(reflect(-V,N),sund),0.),24.);
-    c=pow(c/(1.+max(c-.7,0.)*.5),vec3(1./2.2));
+    c=film(c);
   } else {
     vec3 a=pow(base.rgb,vec3(2.2)); float m=mre.x, r=clamp(mre.y,.04,1.); float nv=max(dot(N,V),1e-3);
     vec3 f0=mix(vec3(mix(.05,.04,smoothstep(.1,.5,r))),a,m); vec3 F=f0+(max(vec3((1.-r)*(.6+.4*m)),f0)-f0)*pow(1.-nv,5.);
@@ -171,7 +172,7 @@ void main(){
     c=a*(1.-m)*(1.-F)*(amb(N)+sunc*k*q+lamps(wp,N)+ambu*.12*nv)+s*F*mix(1.,.75,r)+F*lamps(wp,R)*.5+a*mre.z*2.;
     // See-through things turn into mirrors where they are looked at from the side.
     if(base.a<.999) base.a=mix(base.a,1.,clamp(max(F.r,max(F.g,F.b)),0.,1.));
-    c=c/(1.+max(c-.7,0.)*.5); c=pow(c,vec3(1./2.2));
+    c=film(c);
   }
   c=mix(c,vec3(.10,.10,.11),vmk*.75);
   if(back) c*=.8;

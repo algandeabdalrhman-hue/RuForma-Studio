@@ -96,7 +96,7 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
     let p = ui.painter().clone();
     p.rect_filled(r, 0.0, BG);
     backdrop(ui, fade(Color32::from_gray(50), ease(t / 1.4)));
-    let narrow = r.width() < 640.0;
+    let narrow = r.width() < 520.0;
     let low = r.height() < 480.0;
     let mut out = None;
     let enter = |i: f32| ease((t - i * 0.05) / 0.45);
@@ -106,21 +106,21 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
         q
     };
     // Down the side on a wide screen, along the bottom on a narrow one.
-    let bar = if narrow { Rect::from_min_max(pos2(r.left(), r.bottom() - 62.0), r.max) } else { Rect::from_min_size(r.min, vec2(if low { 180.0 } else { 240.0 }, r.height())) };
+    let bar = if narrow { Rect::from_min_max(pos2(r.left(), r.bottom() - 62.0), r.max) } else { Rect::from_min_size(r.min, vec2(if low { 142.0 } else { 205.0 }, r.height())) };
     p.rect_filled(bar, 0.0, Color32::from_rgb(12, 12, 14));
     if !narrow {
         logo(&p, tex, Rect::from_min_size(bar.min + vec2(10.0, 8.0), Vec2::splat(44.0)), 1.0, 0.0, Color32::WHITE);
-        p.text(bar.min + vec2(60.0, 30.0), Align2::LEFT_CENTER, "RuForma Studio", bold(if low { 13.0 } else { 16.0 }), TEXT);
+        p.text(bar.min + vec2(60.0, 30.0), Align2::LEFT_CENTER, "RuForma Studio", bold(if low { 10.0 } else { 15.0 }), TEXT);
     }
     let rows = [(ph::SQUARES_FOUR, "Designs", None), (ph::FOLDER_OPEN, "Open", Some(MenuAct::Open)), (ph::DOWNLOAD_SIMPLE, "Import", Some(MenuAct::Import)), (ph::PLUGS_CONNECTED, "AI", Some(MenuAct::Link)), (ph::INFO, "Terms", Some(MenuAct::About)), (ph::ARROWS_CLOCKWISE, "Update", Some(MenuAct::Update)), (ph::POWER, "Quit", Some(MenuAct::Quit))];
     let n = if crate::files::MOBILE { 6 } else { 7 };
     for (i, (g, s, a)) in rows.into_iter().take(n).enumerate() {
         let here = a.is_none();
-        let rc = if narrow { Rect::from_min_size(pos2(bar.left() + i as f32 * bar.width() / n as f32, bar.top()), vec2(bar.width() / n as f32, bar.height())) } else { Rect::from_min_size(bar.min + vec2(8.0, 66.0 + i as f32 * 44.0), vec2(bar.width() - 16.0, 40.0)) };
+        let rc = if narrow { Rect::from_min_size(pos2(bar.left() + i as f32 * bar.width() / n as f32, bar.top()), vec2(bar.width() / n as f32, bar.height())) } else { Rect::from_min_size(bar.min + vec2(8.0, 58.0 + i as f32 * if low { 30.0 } else { 44.0 }), vec2(bar.width() - 16.0, if low { 29.0 } else { 40.0 })) };
         let q = button(ui, rc, s);
         q.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, s));
         if here || q.hovered() { p.rect_filled(rc.shrink(2.0), 8.0, HOVER); }
-        let c = if here || q.hovered() { Color32::WHITE } else { DIM };
+        let c = if q.hovered() { Color32::WHITE } else { [Color32::from_rgb(100,180,255), Color32::from_rgb(245,185,65), Color32::from_rgb(90,220,155), Color32::from_rgb(190,135,255), Color32::from_rgb(120,190,240), Color32::from_rgb(100,220,210), Color32::from_rgb(240,110,110)][i] };
         if narrow {
             glyph(&p, rc.center() - vec2(0.0, 9.0), g, 21.0, c);
             p.text(rc.center() + vec2(0.0, 15.0), Align2::CENTER_CENTER, s, font(11.5), c);
@@ -134,18 +134,18 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
     let x = if narrow { r.left() + 18.0 } else { bar.right() + 28.0 };
     let room = (r.right() - x - 18.0).min(900.0);
     let mut y = r.top() + if low { 30.0 } else { 46.0 };
-    p.text(pos2(x, y), Align2::LEFT_CENTER, "Designs", wide(if low { 22.0 } else { 30.0 }), fade(Color32::WHITE, enter(1.0)));
+    p.text(pos2(x, y), Align2::LEFT_CENTER, "Project hub", wide(if low { 20.0 } else { 30.0 }), fade(Color32::WHITE, enter(1.0)));
     y += if low { 28.0 } else { 40.0 };
-    let cw = ((room - 14.0) / 2.0).min(280.0);
-    let ch = if low { 150.0 } else { 200.0 };
-    for (i, (st, name, about)) in [(Start::Empty, "Start with empty", "Nothing but the grid"), (Start::Dummy, "Start with dummy", "A crash dummy in the middle")].into_iter().enumerate() {
+    let cw = ((room - 14.0) / 2.0).min(320.0);
+    let ch = if low { (r.height() - if narrow { 150.0 } else { 95.0 }).clamp(64.0, 135.0) } else { 200.0 };
+    for (i, (st, name, about)) in [(Start::Empty, "Empty scene", "Build from scratch"), (Start::Dummy, "Dummy scene", "Start with a character")].into_iter().enumerate() {
         let e = enter(2.0 + i as f32);
         let b = Rect::from_min_size(pos2(x + i as f32 * (cw + 14.0), y), vec2(cw, ch));
         let q = button(ui, b, name);
         q.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
-        p.rect_filled(b, 10.0, fade(Color32::from_rgb(20, 20, 24), e));
+        p.rect_filled(b, 10.0, fade(Color32::from_rgb(19, 24, 32), e));
         p.rect_stroke(b, 10.0, Stroke::new(1.0, fade(if q.hovered() { Color32::WHITE } else { LINE }, e)), StrokeKind::Inside);
-        art(&p, st, b.center() - vec2(0.0, 22.0), if low { 28.0 } else { 40.0 }, t * 0.35, e, 0.0);
+        art(&p, st, b.center() - vec2(0.0, 15.0), if low { 20.0 } else { 40.0 }, t * 0.35, e, 0.0);
         p.text(b.left_bottom() + vec2(12.0, -34.0), Align2::LEFT_CENTER, name, bold(if narrow { 12.5 } else { 15.0 }), fade(TEXT, e));
         p.with_clip_rect(b).text(b.left_bottom() + vec2(12.0, -15.0), Align2::LEFT_CENTER, about, font(if narrow { 10.0 } else { 12.0 }), fade(DIM, e));
         if q.clicked() { out = Some(MenuAct::New(st)); }

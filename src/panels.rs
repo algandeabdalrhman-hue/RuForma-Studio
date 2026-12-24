@@ -107,7 +107,22 @@ impl Panels {
     fn outliner(&mut self, ui: &mut Ui, ed: &mut Editor) {
         ui.spacing_mut().item_spacing.y = 1.0;
         let phone = crate::is_phone(ui.ctx());
-        let q = if phone { String::new() } else { self.filter.to_lowercase() };
+        let q = self.filter.to_lowercase();
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+            let c = r.center(); let p = ui.painter();
+            p.circle_filled(c, 9.0, Color32::from_rgb(52, 139, 235));
+            p.add(Shape::convex_polygon(vec![c+vec2(-7.0,-3.0),c+vec2(-2.0,-7.0),c+vec2(2.0,-3.0),c+vec2(-1.0,1.0),c+vec2(-4.0,5.0)],Color32::from_rgb(95,220,135),Stroke::NONE));
+            p.add(Shape::convex_polygon(vec![c+vec2(4.0,-2.0),c+vec2(8.0,0.0),c+vec2(4.0,7.0),c+vec2(1.0,3.0)],Color32::from_rgb(95,220,135),Stroke::NONE));
+            ui.label(RichText::new("Workspace").font(bold(12.0)));
+        });
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(22.0, 20.0), Sense::hover());
+            let p = ui.painter(); let c = r.center(); let gold = Color32::from_rgb(245,185,65);
+            p.rect_filled(Rect::from_min_size(c+vec2(-8.0,-7.0),vec2(7.0,5.0)),2.0,gold);
+            p.rect_filled(Rect::from_min_size(c+vec2(-8.0,-4.0),vec2(17.0,12.0)),2.0,gold);
+            ui.label(RichText::new("Objects").color(DIM));
+        });
         let rows: Vec<(usize, u64, String, bool, bool, Option<Prim>, bool, u8)> = ed.scene.objects.iter().enumerate().filter(|o| q.is_empty() || o.1.name.to_lowercase().contains(&q)).map(|(i, o)| (i, o.id, o.name.clone(), o.visible, o.locked, o.prim, !o.mods.is_empty(), if o.fx.is_some() { 1 } else if o.lamp.is_some() { 2 } else if o.bone.is_some() { 3 } else { 0 })).collect();
         if rows.is_empty() { ui.add_space(14.0); ui.vertical_centered(|ui| ui.label(RichText::new(if q.is_empty() { "The scene is empty. Use Add to place a shape." } else { "Nothing matches" }).color(DIM))); }
         for (i, id, name, vis, lock, prim, mods, fx) in rows {
@@ -120,7 +135,7 @@ impl Panels {
             if sel { hilite(ui.painter(), r, 1.0); }
             let c = if !vis { fade(DIM, 0.6) } else if act { Color32::WHITE } else { TEXT };
             let g = if fx == 1 { ph::SPARKLE } else if fx == 2 { ph::LIGHTBULB } else if fx == 3 { ph::BONE } else { prim.map(prim_icon).unwrap_or(ph::POLYGON) };
-            glyph(ui.painter(), r.left_center() + vec2(16.0, 0.0), g, 16.0, fade(DIM, if vis { 1.0 } else { 0.5 }));
+            glyph(ui.painter(), r.left_center() + vec2(16.0, 0.0), g, 16.0, fade(match fx { 1 => Color32::from_rgb(210,125,255), 2 => Color32::from_rgb(255,205,80), 3 => Color32::from_rgb(110,225,170), _ if prim.is_some() => Color32::from_rgb(80,175,255), _ => Color32::from_rgb(180,145,255) }, if vis { 1.0 } else { 0.5 }));
             if self.rename.as_ref().is_some_and(|x| x.0 == id) {
                 let t = &mut self.rename.as_mut().unwrap().1;
                 let e = ui.put(Rect::from_min_max(r.min + vec2(30.0, 2.0), r.max - vec2(60.0, 2.0)), TextEdit::singleline(t).margin(vec2(5.0, 2.0)));
