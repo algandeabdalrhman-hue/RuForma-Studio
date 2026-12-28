@@ -334,7 +334,7 @@ pub fn run(code: String, scene: Scene) -> mpsc::Receiver<R<Made>> {
     let (tx, rx) = mpsc::channel();
     let door = DOOR.get_or_init(|| {
         let (a, b) = mpsc::channel::<Ask>();
-        std::thread::Builder::new().name("python".into()).stack_size(96 << 20).spawn(move || for (code, scene, tx) in b {
+        std::thread::Builder::new().name("python-client".into()).stack_size(if cfg!(target_os="android"){12 << 20}else{96 << 20}).spawn(move || for (code, scene, tx) in b {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&code, scene))).unwrap_or_else(|_| Err("The script broke something inside RuForma Studio. Nothing was changed. Try doing it another way.".into()));
             DESK.take(); // Release retained geometry even after an interpreter panic.
             let _ = tx.send(r);
@@ -344,10 +344,73 @@ pub fn run(code: String, scene: Scene) -> mpsc::Receiver<R<Made>> {
     let _ = door.lock().unwrap_or_else(|e| e.into_inner()).send((code, scene, tx));
     rx
 }
-fn work(code: &str, scene: Scene) -> R<Made> {
+// Only plain values and generated meshes cross the process boundary. Object
+// IDs and the original Arc identities must remain local to the editor.
+#[derive(Serialize,Deserialize)]
+struct Output { out:Value, kept:Vec<Arc<Mesh>>, thing:Option<String>, said:String }
+
+fn finish(result:Output,from:Vec<Object>,sky:crate::light::Sky)->R<Made>{
+    let Output{out,kept,thing,said}=result;
+    collect(out,Desk{kept,thing,said,..Default::default()},from,sky)
+}
+
+fn work(code:&str, scene:Scene)->R<Made>{
+    let sky=scene.sky;
+    #[cfg(target_os="android")]
+    {
+        let mut scene=scene;
+        scene.refs.clear(); scene.sounds.clear(); scene.clips.clear();
+        finish(remote(code,&scene)?,scene.objects,sky)
+    }
+    #[cfg(not(target_os="android"))]
+    {
+        let from=scene.objects.clone();
+        finish(interpret(code,scene)?,from,sky)
+    }
+}
+
+#[cfg(any(target_os="android",test))]
+fn exchange(dir:&std::path::Path)->R<()>{
+    use std::{fs::File,io::{BufReader,BufWriter,Write}};
+    let (code,scene):(String,Scene)=serde_json::from_reader(BufReader::new(File::open(dir.join("in")).map_err(|e|e.to_string())?)).map_err(|e|e.to_string())?;
+    let response=interpret(&code,scene);
+    let mut f=BufWriter::new(File::create(dir.join("partial")).map_err(|e|e.to_string())?);
+    serde_json::to_writer(&mut f,&response).map_err(|e|e.to_string())?;
+    f.flush().map_err(|e|e.to_string())?;
+    drop(f);
+    std::fs::rename(dir.join("partial"),dir.join("out")).map_err(|e|e.to_string())
+}
+
+#[cfg(target_os="android")]
+pub fn worker(folder:String)->bool{
+    std::thread::Builder::new().name("python".into()).stack_size(96<<20)
+        .spawn(move|| exchange(std::path::Path::new(&folder)))
+        .ok().and_then(|h|h.join().ok()).is_some_and(|r|r.is_ok())
+}
+
+#[cfg(target_os="android")]
+fn remote(code:&str,scene:&Scene)->R<Output>{
+    use std::{fs,io::{BufReader,BufWriter,Write}};
+    let dir=crate::files::dir(2).join(format!("python-{}",crate::link::new_key()));
+    fs::create_dir(&dir).map_err(|e|e.to_string())?;
+    let r=(|| -> R<Output> {
+        let mut f=BufWriter::new(fs::File::create(dir.join("in")).map_err(|e|e.to_string())?);
+        serde_json::to_writer(&mut f,&(code,scene)).map_err(|e|e.to_string())?;
+        f.flush().map_err(|e|e.to_string())?;
+        drop(f);
+        if !crate::mobile::python_job(&dir) {
+            crate::files::report("Python worker stopped. Incomplete results discarded.");
+            return Err("Python worker stopped. Scene unchanged. Use build with smaller batches instead of repeating that script.".into());
+        }
+        let f=fs::File::open(dir.join("out")).map_err(|e|e.to_string())?;
+        serde_json::from_reader::<_,R<Output>>(BufReader::new(f)).map_err(|e|e.to_string())?
+    })();
+    let _=fs::remove_dir_all(dir);
+    r
+}
+
+fn interpret(code:&str,scene:Scene)->R<Output>{
     if code.len() > 400_000 { return Err("the script is too long".into()); }
-    let from = scene.objects.clone();
-    let sky = scene.sky;
     DESK.with_borrow_mut(|d| *d = Desk { scene, ..Default::default() });
     let (stop, hears) = vm::signal::user_signal_channel();
     let (done, wait) = mpsc::channel::<()>();
@@ -377,7 +440,7 @@ fn work(code: &str, scene: Scene) -> R<Made> {
     let mut d = DESK.take();
     if let Err(e) = r { let said = d.said.trim(); return Err(format!("The script stopped. Nothing was changed.\n{e}{}", if said.is_empty() { String::new() } else { format!("\nPrinted before that:\n{said}") })); }
     let out = d.out.take().ok_or("the script ended before it was finished")?;
-    collect(out, d, from, sky)
+    Ok(Output{out,kept:d.kept,thing:d.thing,said:d.said})
 }
 /// What went wrong and in which line, without the insides of RuForma Studio.
 fn wrong(vm: &VirtualMachine, e: PyBaseExceptionRef, code: &str) -> String {
@@ -457,6 +520,25 @@ mod t {
     fn go(e: &mut Editor, code: &str) -> R<String> {
         let m = run(code.into(), e.scene.resting()).recv().unwrap()?;
         agent::python_now(e, &m, &json!({ "look": false })).map(|d| d.text)
+    }
+    #[test]
+    fn studio_worker_roundtrip(){
+        std::thread::Builder::new().stack_size(96<<20).spawn(||{
+            let dir=std::env::temp_dir().join(crate::link::new_key());
+            std::fs::create_dir(&dir).unwrap();
+            let mut scene=Scene::default();
+            for x in [2,4] {
+                let code=format!("import bpy\nbpy.ops.mesh.primitive_cube_add(location=({x},0,0))");
+                std::fs::write(dir.join("in"),serde_json::to_vec(&(code,&scene)).unwrap()).unwrap();
+                exchange(&dir).unwrap();
+                let result=serde_json::from_slice::<R<Output>>(&std::fs::read(dir.join("out")).unwrap()).unwrap().unwrap();
+                let m=finish(result,scene.objects.clone(),scene.sky).unwrap();
+                adopt(&mut scene,&m);
+            }
+            assert_eq!(scene.objects.len(),2);
+            assert_ne!(scene.objects[0].id,scene.objects[1].id);
+            std::fs::remove_dir_all(dir).unwrap();
+        }).unwrap().join().unwrap();
     }
     #[test]
     fn last_script_can_be_changed() {

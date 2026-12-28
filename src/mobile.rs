@@ -208,6 +208,10 @@ mod android {
             std::mem::forget(g);
         });
     }
+    #[no_mangle] pub extern "system" fn Java_app_real_studio_Core_interpret(mut env:JNIEnv,_:JClass,path:JString)->jni::sys::jboolean {
+        let path=st(&mut env,&path);
+        std::panic::catch_unwind(|| crate::py::worker(path)).unwrap_or(false) as u8
+    }
     #[no_mangle] pub extern "system" fn Java_app_real_studio_Core_start(_: JNIEnv, _: JClass) {
         start(|n| { let n = CString::new(n).unwrap(); unsafe { let p = eglGetProcAddress(n.as_ptr()); if p.is_null() { dlsym(std::ptr::null_mut(), n.as_ptr()) } else { p } } });
     }
@@ -247,4 +251,18 @@ mod ios {
         *buf.add(n) = 0;
         true
     }
+}
+
+#[cfg(target_os="android")]
+pub fn python_job(dir:&std::path::Path)->bool {
+    (|| {
+        let core=android::CORE.get()?;
+        let vm=unsafe { jni::JavaVM::from_raw(ndk_context::android_context().vm().cast()) }.ok()?;
+        let mut env=vm.attach_current_thread().ok()?;
+        let p=env.new_string(dir.to_str()?).ok()?;
+        let c:&jni::objects::JClass=core.as_obj().into();
+        let v=env.call_static_method(c,"runPython","(Ljava/lang/String;)Z",&[(&p).into()]);
+        if env.exception_check().unwrap_or(true) { let _=env.exception_clear(); return None; }
+        v.ok()?.z().ok()
+    })().unwrap_or(false)
 }

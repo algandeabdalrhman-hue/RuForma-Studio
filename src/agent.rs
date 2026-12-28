@@ -185,7 +185,7 @@ fn apply_python(ed: &mut Editor, m: &crate::py::Made, args: &Value) -> R<Done> {
     if !m.steps.is_empty() { match perform(ed, &m.steps, "real step") { Ok(s) => t += &format!("\n{s}"), Err(e) => t += &format!("\nThe rest of the script stands, but a step for RuForma Studio didn't work. {e}") } }
     if moves { ed.enter_anim(); ed.seek(0.0); ed.play = true; } else if was && !ed.anim && ed.mode == Mode::Object { ed.enter_anim(); ed.seek(at); }
     if empty { ed.frame_all(); }
-    if crate::live::ON.load(std::sync::atomic::Ordering::Relaxed) { ed.reveal(&had); }
+    if !crate::files::MOBILE && crate::live::ON.load(std::sync::atomic::Ordering::Relaxed) { ed.reveal(&had); }
     ed.along = None;
     if let Some(s) = m.thing.as_deref().and_then(|n| craft::compare(ed, n).ok()) { t += &format!("\n{s}"); }
     ed.say("AI changed the scene");

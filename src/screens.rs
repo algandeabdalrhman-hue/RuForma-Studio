@@ -104,10 +104,54 @@ pub enum Start { Cube, Empty, Sculpt, Vfx, Dummy }
 #[derive(Default)]
 pub struct Starters {
     pub plain: bool,
+    images:std::collections::HashMap<String,Option<TextureHandle>>,
+    pending:Option<std::sync::mpsc::Receiver<(String,Option<ColorImage>)>>,
+    page:usize,
     frames: Option<[std::sync::Arc<crate::render::Frame>; 2]>,
 }
 impl Starters {
-    pub fn clear(&mut self) { self.frames=None; }
+    pub fn clear(&mut self) { self.frames=None; self.images.clear(); self.pending=None; self.page=0; }
+    fn thumbnail(&mut self,ctx:&Context,path:&str)->Option<TextureId> {
+        if let Some(rx)=&self.pending {
+            match rx.try_recv(){
+                Ok((name,picture))=>{
+                    self.images.insert(name,picture.map(|img|ctx.load_texture("project",img,TextureOptions::LINEAR)));
+                    self.pending=None;
+                    ctx.request_repaint();
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected)=>self.pending=None,
+                _=>{}
+            }
+        }
+        if self.pending.is_none() && !self.images.contains_key(path) {
+            let (tx,rx)=std::sync::mpsc::channel();
+            self.pending=Some(rx);
+            let f=path.to_owned();
+            let wake=ctx.clone();
+            self.images.insert(f.clone(),None);
+            let _=std::thread::Builder::new().stack_size(12<<20).name("project-preview".into()).spawn(move||{
+                let picture=std::panic::catch_unwind(||{
+                    static SERIAL:std::sync::Mutex<()>=std::sync::Mutex::new(());
+                    let _lock=SERIAL.lock().ok()?;
+                    if std::fs::metadata(&f).ok()?.len()>24*1024*1024 {return None;}
+                    let scene=crate::scene::Scene::load(std::path::Path::new(&f)).ok()?;
+                    if scene.objects.iter().map(|o|o.mesh.faces.len()).sum::<usize>()>300_000 {return None;}
+                    let mut e=crate::editor::Editor::new(scene);
+                    e.grid=false;
+                    e.sel.clear();
+                    e.cam.view(-1.05,0.38);
+                    e.frame_all();
+                    for _ in 0..100 {if !e.cam.tick(0.05){break;}}
+                    let mut frame=e.frame();
+                    frame.outline=false;
+                    Some(crate::soft::picture_at(&frame,224,140,false))
+                }).ok().flatten();
+                let _=tx.send((f,picture));
+                wake.request_repaint();
+            });
+        }
+        self.images.get(path)?.as_ref().map(|t|t.id())
+    }
     fn preview(&mut self, index:usize, p:&Painter, rect:Rect, rd:&Option<std::sync::Arc<std::sync::Mutex<crate::render::Renderer>>>) {
         use egui_glow::glow::HasContext;
         let Some(rd)=rd.clone() else {return};
@@ -184,7 +228,7 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String], cards:&mut S
         if q.clicked() { out=Some(action); }
     }
     let bottom = r.bottom()-if low {56.0} else {72.0};
-    let columns = width > 680.0 && !recent.is_empty();
+    let columns = width > 555.0 && !recent.is_empty();
     let body_w = if columns { width*0.62 } else { width.min(740.0) };
     let left = if columns {x} else {r.center().x-body_w*0.5};
     let h = (bottom-header.bottom()).max(60.0);
@@ -202,7 +246,7 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String], cards:&mut S
         p.text(rect.center(),Align2::CENTER_CENTER,title,bold(13.),Color32::WHITE);
     }
     let cw = (body_w-12.0)*0.5;
-    let reserve = if !columns && !recent.is_empty() && h>200.0 {72.0} else {0.0};
+    let reserve = if !columns && !recent.is_empty() && h>158.0 {94.0} else {0.0};
     let ch = (bottom-y-12.0-reserve).clamp(52.0,220.0);
     for (i,(st,title,caption)) in [(Start::Empty,"Empty baseplate","Build from scratch"),(Start::Dummy,"Start with dummy","Character ready to pose")].into_iter().enumerate() {
         let b = Rect::from_min_size(pos2(left+i as f32*(cw+12.0),y),vec2(cw,ch));
@@ -223,14 +267,29 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String], cards:&mut S
     let rx = if columns {left+body_w+24.0} else {left};
     let ry = if columns {y} else {y+ch+40.0};
     if !recent.is_empty() && ry+32.0<=bottom {
-        p.text(pos2(rx,ry-20.0),Align2::LEFT_CENTER,"Recent",bold(16.0),TEXT);
-        for (i,f) in recent.iter().take(5).enumerate() {
-            let b=Rect::from_min_size(pos2(rx,ry+i as f32*38.0),vec2(if columns {x+width-rx} else {body_w},32.0));
-            if b.bottom()>bottom {break;}
+        let w=if columns {x+width-rx} else {body_w};
+        let rows=if columns {((bottom-ry)/68.).floor().clamp(1.,4.) as usize} else {1};
+        let pages=recent.len().div_ceil(rows);
+        cards.page=cards.page.min(pages-1);
+        p.text(pos2(rx,ry-20.),Align2::LEFT_CENTER,"My projects",bold(14.),TEXT);
+        if pages>1 {
+            let nav=Rect::from_min_size(pos2(rx+w-72.,ry-37.),vec2(72.,32.));
+            if button(ui,nav,"Next projects").clicked(){cards.page=(cards.page+1)%pages;}
+            p.rect_filled(nav,6.,PANEL);
+            p.text(nav.center(),Align2::CENTER_CENTER,format!("{} / {}  >",cards.page+1,pages),bold(13.),TEXT);
+        }
+        let rh=((bottom-ry)/rows as f32).min(88.);
+        for (i,f) in recent.iter().skip(cards.page*rows).take(rows).enumerate() {
+            let b=Rect::from_min_size(pos2(rx,ry+i as f32*rh),vec2(w,rh-4.));
             let q=button(ui,b,f);
-            p.rect_filled(b,6.0,if q.hovered(){HOVER}else{PANEL});
+            p.rect_filled(b,7.,if q.hovered(){HOVER}else{PANEL});
+            let thumb=Rect::from_min_size(b.min+vec2(3.,3.),vec2(((b.height()-6.)*1.6).min(w*0.48),b.height()-6.));
+            if let Some(id)=cards.thumbnail(ui.ctx(),f){
+                p.image(id,thumb,Rect::from_min_max(Pos2::ZERO,pos2(1.,1.)),Color32::WHITE);
+            }else{glyph(&p,thumb.center(),ph::CUBE,18.,DIM);}
             let name=std::path::Path::new(f).file_stem().and_then(|s|s.to_str()).unwrap_or(f);
-            p.with_clip_rect(b).text(b.left_center()+vec2(10.0,0.0),Align2::LEFT_CENTER,name,font(13.0),TEXT);
+            let label=pos2(thumb.right()+9.,b.center().y);
+            p.with_clip_rect(b.shrink(3.)).text(label,Align2::LEFT_CENTER,name,bold(13.),TEXT);
             if q.clicked(){out=Some(MenuAct::Recent(f.clone()));}
         }
     }

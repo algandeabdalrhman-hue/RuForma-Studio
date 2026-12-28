@@ -30,6 +30,7 @@ public final class MainActivity extends Activity {
         if (b != null) giving = b.getString("giving");
         projects = new File(getFilesDir(), "projects");
         scratch = new File(getCacheDir(), "scratch");
+        Core.app=getApplicationContext();
         Core.init(getApplicationContext(), new File(getFilesDir(), "settings").getPath(), projects.getPath(), scratch.getPath());
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         if (Build.VERSION.SDK_INT >= 28) {
@@ -136,7 +137,7 @@ public final class MainActivity extends Activity {
                         default: why = "reason " + e.getReason();
                     }
                     // Exit summary
-                    out.write("[" + e.getTimestamp()/1000 + "] Android " + why + ", status " + e.getStatus() + ", RSS " + e.getRss() + " KB\n");
+                    out.write("[" + e.getTimestamp()/1000 + "] Android " + (e.getProcessName().endsWith(":python") ? "Python worker " : "editor ") + why + ", status " + e.getStatus() + ", RSS " + e.getRss() + " KB\n");
                     if (Build.VERSION.SDK_INT>=31 && e.getReason()==android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) out.write(nativeInfo(e));
                 }
             }

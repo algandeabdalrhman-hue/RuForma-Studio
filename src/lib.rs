@@ -60,7 +60,27 @@ fn passed(t: Option<std::time::SystemTime>) -> f32 { t.and_then(|t| t.elapsed().
 const REST: f32 = 3600.0;
 const NO: &str = "The user turned this connection down in RuForma Studio. Don't try again unless they ask you to.";
 
+type BuildResult=Result<(Editor,String,Option<String>),String>;
+struct Building { id:String, from:String, revision:u64, python:bool, replace:bool, rx:Receiver<BuildResult> }
+
+fn model_job(mut copy:Editor,tool:&str,args:&serde_json::Value)->BuildResult {
+    let (t,i)=match agent::run(&mut copy,tool,args)? {
+        agent::Out::Text(t)=>(t,None),
+        agent::Out::Pic(t,i)=>(t,Some(i)),
+        agent::Out::Later(rx) if tool=="python"=>{
+            let d=rx.recv().map_err(|_|"Python stopped. Scene unchanged.")??;
+            let agent::Made::Scene(m,a)=d.what else{return Err("No Python model".into())};
+            let d=agent::python_now(&mut copy,&m,&a)?;
+            (d.text,d.image)
+        }
+        _=>return Err("Unexpected build result".into())
+    };
+    if copy.dirty {let _=copy.frame();}
+    Ok((copy,t,i))
+}
+
 struct App {
+    building:Option<Building>,
     stage: Stage,
     t0: f64,
     step: usize,
@@ -145,7 +165,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -868,7 +888,45 @@ impl App {
             }
         }
     }
+    fn finish_build(&mut self,ctx:&Context) {
+        let Some(job)=self.building.take() else{return};
+        let done=match job.rx.try_recv(){
+            Ok(r)=>r,
+            Err(TryRecvError::Empty)=>{ self.building=Some(job); ctx.request_repaint_after(std::time::Duration::from_millis(40)); return; }
+            Err(_)=>Err("Build worker stopped. Scene unchanged.".into()),
+        };
+        if !self.set.link_on || !self.set.link_ok.contains(&job.from) || job.revision!=self.ed.revision || self.ed.modal.is_some() || self.stage!=Stage::Editor || self.ed.stroke.is_some() || self.ed.ride.is_some() {
+            self.reply(&job.id,false,"Editor or connection changed. Read get_scene before retrying.".into(),None);
+            self.held.clear();
+            return;
+        }
+        match done {
+            Ok((mut result,t,i))=>{
+                if result.dirty {
+                    let empty=self.ed.scene.objects.is_empty();
+                    let (anim,playing)=(result.anim || self.ed.anim,result.play || self.ed.play);
+                    result.leave_anim();
+                    self.ed.leave_anim();
+                    if job.replace {self.ed.undo(); self.ed.toast.pop();}
+                    self.ed.push(if job.python {"AI Python"}else{"AI Build"});
+                    self.ed.set_mode(Mode::Object);
+                    self.ed.use_geometry(&mut result);
+                    self.ed.scene=result.scene;
+                    self.ed.sel=result.sel;
+                    if job.python {self.ed.script=result.script;}
+                    if empty {self.ed.frame_all();}
+                    if anim {self.ed.enter_anim(); self.ed.play=playing;}
+                    if result.vfx {self.ed.enter_vfx(); self.ed.fx_play=true;}
+                    self.ed.say("AI changed the scene");
+                    self.ai_checkpoint();
+                }
+                self.reply(&job.id,true,t,i);
+            }
+            Err(e)=>{self.ed.err("AI build stopped. Scene unchanged."); self.reply(&job.id,false,e,None);}
+        }
+    }
     fn agent(&mut self, ctx: &Context, now: f64) {
+        self.finish_build(ctx);
         if self.set.link_on && self.link.is_none() && !self.set.link_host.is_empty() { self.link = Some(link::Link::start(&self.set.link_host, &self.set.link_key, ctx.clone())); }
         if !self.set.link_on { self.link = None; self.knocks.clear(); self.held.clear(); }
         if self.stage == Stage::Loading { return; }
@@ -886,6 +944,11 @@ impl App {
                 else { self.reply(&q.id, false, "RuForma Studio is asking the user to approve this connection. Ask them to tap Approve in RuForma Studio, then try again. Nothing was changed.".into(), None); }
                 continue;
             }
+            if self.building.is_some() {
+                if q.at.elapsed().as_secs()<30 && self.held.len()<8 {self.held.push_back(q);}
+                else {self.reply(&q.id,false,"Build busy. Retry after checking the scene.".into(),None);}
+                continue;
+            }
             if self.stage == Stage::Menu { self.start(Start::Empty, now); }
             if q.tool == "record_video" && q.args["check"] == true { match self.media.check() { Ok((t, i)) => self.reply(&q.id, true, t, i), Err(e) => self.reply(&q.id, false, e, None) } continue; }
             if q.tool == "record_video" && self.media.filming() { self.reply(&q.id, false, "Another video is being filmed. Call again with check set to true to see it.".into(), None); continue; }
@@ -897,6 +960,26 @@ impl App {
             }
             if MOBILE && matches!(q.tool.as_str(), "build" | "script" | "python" | "record_video") && self.media.filming() {
                 self.reply(&q.id, false, "Another model or video is still processing. Wait for it to finish before editing.".into(), None);
+                continue;
+            }
+            if (MOBILE || cfg!(test)) && matches!(q.tool.as_str(),"build"|"script"|"python") {
+                if self.ed.modal.is_some() || self.ed.ride.is_some() || self.ed.stroke.is_some() {
+                    self.reply(&q.id,false,"Finish the active edit first.".into(),None);
+                    continue;
+                }
+                let python=q.tool=="python";
+                let replace=python && self.ed.script.1 && q.args["edit"].as_array().is_some_and(|a|!a.is_empty());
+                let copy=self.ed.build_copy(python);
+                let (tx,rx)=channel();
+                let (id,tool,args)=(q.id,q.tool,q.args);
+                self.view.guests.visit(&q.from,now,vec![]);
+                let redraw=ctx.clone();
+                let _=std::thread::Builder::new().name("build".into()).stack_size(16<<20).spawn(move || {
+                    let _=tx.send(model_job(copy,&tool,&args));
+                    redraw.request_repaint();
+                });
+                self.building=Some(Building{id,from:q.from,revision:self.ed.revision,python,replace,rx});
+                ctx.request_repaint();
                 continue;
             }
             let had = self.ed.have();
@@ -1205,6 +1288,28 @@ mod away {
     use super::*;
     use tungstenite::Message;
     /// Stands in for the server and an AI that builds and looks while the app is off the screen.
+    #[test]
+    fn studio_failed_and_stale_jobs(){
+        let ctx=Context::default();
+        let mut a=App::new(&ctx,vec![],true);
+        a.set.link_on=true;
+        a.set.link_ok=vec!["Test".into()];
+        let before=a.ed.scene.objects.len();
+        for fail in [true,false] {
+            let (tx,rx)=channel();
+            a.building=Some(Building{id:"job".into(),from:"Test".into(),revision:a.ed.revision,python:true,replace:false,rx});
+            if !fail {
+                let mut other=Editor::new(Scene::default());
+                other.dirty=true;
+                assert!(tx.send(Ok((other,String::new(),None))).is_ok());
+                a.ed.push("User edit");
+            }
+            drop(tx);
+            a.finish_build(&ctx);
+            assert!(a.building.is_none());
+            assert_eq!(a.ed.scene.objects.len(),before);
+        }
+    }
     #[test]
     fn studio_builds_off_the_screen() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
