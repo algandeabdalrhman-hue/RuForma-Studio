@@ -166,6 +166,7 @@ impl App {
         if !self.stays() || passed(self.away.asked) > if self.set.link_ok.is_empty() { REST / 4.0 } else { REST } { self.link = None; return false; }
         if passed(self.away.beat) > 5.0 { self.away.beat = t; self.mark(); }
         self.ed.now = now;
+        live::ON.store(false, std::sync::atomic::Ordering::Relaxed);
         self.agent(ctx, now);
         if let Some(s) = self.shot.take() {
             for _ in 0..400 { if !self.ed.cam.tick(0.05) { break; } }
@@ -851,6 +852,22 @@ impl App {
     /// Is the user looking at the scene?
     fn watching(&self) -> bool { self.stage == Stage::Editor && !self.away.on && !self.ed.anim }
     /// Requests from ChatGPT, Claude, Gemini or any other AI, relayed by the user's Cloudflare Worker.
+    // Called after applying a change, including deferred Python and reference jobs.
+    // Commit the project before acknowledging a background build to the client.
+    fn ai_checkpoint(&mut self) {
+        self.away.done += 1;
+        if self.away.on && self.stage == Stage::Editor && self.ed.dirty && self.ed.modal.is_none() {
+            if MOBILE || cfg!(test) && self.ed.path.is_some() {
+                if self.save(false) {
+                    self.mark();
+                    self.away.save = None;
+                } else {
+                    files::report("Background save failed. Check available storage.");
+                    self.away.save = Some(std::time::SystemTime::now());
+                }
+            }
+        }
+    }
     fn agent(&mut self, ctx: &Context, now: f64) {
         if self.set.link_on && self.link.is_none() && !self.set.link_host.is_empty() { self.link = Some(link::Link::start(&self.set.link_host, &self.set.link_key, ctx.clone())); }
         if !self.set.link_on { self.link = None; self.knocks.clear(); self.held.clear(); }
@@ -878,6 +895,10 @@ impl App {
                 self.media.reference(ctx, Some(q.id), name, move || if b.is_empty() { use base64::Engine; let d = d.unwrap_or_default(); base64::engine::general_purpose::STANDARD.decode(d.rsplit(',').next().unwrap_or("").trim()).map_err(|_| "data must be the file in base64".into()) } else { Ok(b) });
                 continue;
             }
+            if MOBILE && matches!(q.tool.as_str(), "build" | "script" | "python" | "record_video") && self.media.filming() {
+                self.reply(&q.id, false, "Another model or video is still processing. Wait for it to finish before editing.".into(), None);
+                continue;
+            }
             let had = self.ed.have();
             let mut route=vec![];
             let r = if self.ed.modal.is_some() { Err("The user is in the middle of a move. Try again in a moment.".into()) } else if q.tool=="screenshot" && q.args["view"].as_str().is_some_and(|v|v!="current") {
@@ -888,21 +909,26 @@ impl App {
             match r {
                 Ok(out @ (agent::Out::Text(_) | agent::Out::Pic(..))) => {
                     let (s, i) = match out { agent::Out::Pic(s, i) => (s, Some(i)), agent::Out::Text(s) => (s, None), _ => unreachable!() };
-                    if !["get_scene", "check_model", "library", "look_around", "see_reference", "proportions", "blueprint", "find_sounds"].contains(&q.tool.as_str()) { self.away.done += 1; if self.away.on && self.away.save.is_none() { self.away.save = Some(std::time::SystemTime::now()); } }
+                    if !["get_scene", "check_model", "library", "look_around", "see_reference", "proportions", "blueprint", "find_sounds"].contains(&q.tool.as_str()) { self.ai_checkpoint(); }
                     if self.watching() && (q.tool == "build" || q.tool == "script") { self.ed.reveal(&had); }
                     if q.tool == "build" || q.tool == "script" || q.tool == "python" { self.ed.say("AI changed the scene"); }
                     self.reply(&q.id, true, s, i);
                 }
                 Ok(agent::Out::Shot) if self.shot.is_none() => self.shot = Some(Shot { id: q.id, at: now + 0.7, asked: false }),
                 Ok(agent::Out::Shot) => self.reply(&q.id, false, "Another picture is being taken. Try again.".into(), None),
-                Ok(agent::Out::Later(rx)) => self.media.wait(q.id, rx, true),
+                Ok(agent::Out::Later(rx)) => {
+                    if q.tool == "python" { self.media.python_pending = true; }
+                    self.media.wait(q.id, rx, matches!(q.tool.as_str(), "python" | "record_video"));
+                },
                 Err(e) => self.reply(&q.id, false, e, None),
             }
         }
         let on = self.watching();
         live::ON.store(on, std::sync::atomic::Ordering::Relaxed);
         if !on && self.ed.live.on() { self.ed.live.stop(); }
-        for (id, ok, t, i) in self.media.poll(ctx, &mut self.ed) { self.reply(&id, ok, t, i); }
+        let results = self.media.poll(ctx, &mut self.ed);
+        if self.ed.dirty && self.media.applied { self.ai_checkpoint(); }
+        for (id, ok, t, i) in results { self.reply(&id, ok, t, i); }
         if on && self.ed.live.tick(now) { self.ed.keep_up(); }
         if self.ed.live.on() { ctx.request_repaint(); } else if on && self.media.busy() { ctx.request_repaint_after(std::time::Duration::from_millis(100)); }
         match (&mut self.ed.ride, &self.road, self.set.mute || self.away.on) {
@@ -1113,7 +1139,7 @@ impl App {
                 if a > 0.0 { ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("fade"))).rect_filled(ctx.screen_rect(), 0.0, Color32::from_black_alpha((a * 255.0) as u8)); ctx.request_repaint(); }
             }
         }
-        self.agent(ctx, now);
+        if self.stage != Stage::Loading { self.agent(ctx, now); }
         if self.stage == Stage::Editor { self.link_window(ctx); }
         if self.stage != Stage::Loading { self.knock(ctx, now); }
         if self.stage != Stage::Loading { self.about_window(ctx); update::window(ctx); }
@@ -1180,7 +1206,7 @@ mod away {
     use tungstenite::Message;
     /// Stands in for the server and an AI that builds and looks while the app is off the screen.
     #[test]
-    fn builds_off_the_screen() {
+    fn studio_builds_off_the_screen() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let ai = std::thread::spawn(move || {
@@ -1212,7 +1238,7 @@ mod away {
     /// The phone ends the app while it is away, and it is opened again.
     #[cfg(target_os = "linux")]
     #[test]
-    fn comes_back_to_the_project() {
+    fn studio_comes_back_to_the_project() {
         let d = std::env::temp_dir().join(format!("real-away-{}", std::process::id()));
         std::fs::create_dir_all(d.join("real")).unwrap();
         std::env::set_var("XDG_CONFIG_HOME", &d);
@@ -1229,6 +1255,22 @@ mod away {
         a.welcome();
         assert!(!note.exists());
         a.pause();
+        a.away.on = true;
+        let mut sky = a.ed.scene.sky;
+        sky.plain = true;
+        let mut objects = starter(Start::Cube).objects;
+        objects[0].name = "Dragon".into();
+        let model = py::Made { objects, gone: vec![], steps: vec![], said: String::new(),
+            active: None, length: None, sky: Some(sky), from: vec![], thing: None };
+        let (tx,rx) = std::sync::mpsc::channel();
+        a.media.wait("dragon".into(),rx,true);
+        a.media.python_pending = true;
+        tx.send(Ok(agent::Done { text: String::new(), image: None, what: agent::Made::Scene(
+            Box::new(model), serde_json::json!({"look":false})) })).ok().unwrap();
+        a.set.link_on=false;
+        a.agent(&ctx, 0.5);
+        assert!(!a.media.python_pending && a.media.applied);
+        assert!(!a.ed.dirty);
         drop(a);
         let mut b = App::new(&ctx, vec![], false);
         b.stage = Stage::Menu;
@@ -1236,6 +1278,8 @@ mod away {
         b.away.lost = App::lost();
         b.reopen(1.0);
         assert!(b.stage == Stage::Editor && b.ed.path == Some(p) && !note.exists());
+        assert!(b.ed.scene.sky.plain);
+        assert!(b.ed.scene.objects.iter().any(|o| o.name=="Dragon"));
         assert!(b.ed.toast.last().unwrap().0.contains("Your project is back"));
         assert!(std::fs::read_to_string(d.join("real/report.txt")).unwrap().contains("was closed about"));
         let _ = std::fs::remove_dir_all(d);

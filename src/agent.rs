@@ -50,6 +50,20 @@ pub fn run(ed: &mut Editor, tool: &str, args: &Value) -> R<Out> {
 }
 
 pub fn run_tracked(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<crate::camera::Camera>) -> R<Out> {
+    // Keep recursive scripting and geometry off Android's small GL thread stack.
+    // Only CPU-side Editor state is borrowed. The caller waits before drawing again.
+    if (cfg!(target_os="android") || cfg!(test)) && matches!(tool,"script"|"build"|"look_around"|"check_model"|"blueprint") {
+        return std::thread::scope(|scope| {
+            std::thread::Builder::new().name("model-worker".into()).stack_size(16 << 20)
+                .spawn_scoped(scope, || dispatch(ed,tool,args,route))
+                .map_err(|_| "Could not start the model worker. Try a smaller build.")?
+                .join().map_err(|_| "Model processing stopped. Check get_scene before retrying.".to_owned())?
+        });
+    }
+    dispatch(ed,tool,args,route)
+}
+
+fn dispatch(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<crate::camera::Camera>) -> R<Out> {
     match tool {
         "get_scene" => Ok(Out::Text(describe(ed))),
         "undo" => { ed.undo(); Ok(Out::Text(ed.toast.last().map(|t| t.0.clone()).unwrap_or_default())) }
@@ -138,6 +152,18 @@ pub fn run_tracked(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<cr
 
 /// Takes over what a script made, as one step to undo, and shows it.
 pub fn python_now(ed: &mut Editor, m: &crate::py::Made, args: &Value) -> R<Done> {
+    if cfg!(target_os="android") || cfg!(test) {
+        return std::thread::scope(|scope| {
+            std::thread::Builder::new().name("model-worker".into()).stack_size(16 << 20)
+                .spawn_scoped(scope, || apply_python(ed,m,args))
+                .map_err(|_| "Could not start the model worker.")?
+                .join().map_err(|_| "Python model processing stopped. Check get_scene before retrying.".to_owned())?
+        });
+    }
+    apply_python(ed,m,args)
+}
+
+fn apply_python(ed: &mut Editor, m: &crate::py::Made, args: &Value) -> R<Done> {
     let (was, at) = (ed.anim, ed.at);
     let empty = ed.scene.objects.is_empty();
     ed.leave_anim();
@@ -169,6 +195,10 @@ pub fn python_now(ed: &mut Editor, m: &crate::py::Made, args: &Value) -> R<Done>
 /// What was just made, seen from two sides and checked, so an AI needn't ask for either.
 fn glance(ed: &mut Editor, args: &Value, t: String) -> R<Out> {
     if args["look"] == false || ed.scene.objects.is_empty() { return Ok(Out::Text(t)); }
+    if crate::files::MOBILE && (!crate::live::ON.load(std::sync::atomic::Ordering::Relaxed)
+        || ed.scene.objects.len() > 300 || ed.scene.objects.iter().map(|o|o.mesh.faces.len()).sum::<usize>() > 80_000) {
+        return Ok(Out::Text(format!("{t}\nAutomatic preview skipped on mobile. Use look_around for a separate view.")));
+    }
     let mut e = craft::double(ed, if ed.scene.objects.iter().any(|o| o.fx.is_some()) { Some(0.6) } else { None });
     let l: Vec<_> = [craft::VIEWS[4], craft::VIEWS[1]].iter().map(|v| { e.cam.view(v.1, if v.0 == "corner" { 0.32 } else { v.2 }); craft::settle(&mut e); craft::frame(&mut e, None); craft::fit(&mut e, None, 1.2, &[v.1]); crate::soft::picture_at(&e.frame(), 600, 500, false) }).collect();
     let c = craft::check(ed, 1.5);

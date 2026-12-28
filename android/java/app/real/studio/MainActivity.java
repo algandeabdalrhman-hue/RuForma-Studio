@@ -45,6 +45,80 @@ public final class MainActivity extends Activity {
     }
     // Save only OS diagnostics, locally, for the user's Copy problem report button.
     @android.annotation.TargetApi(30)
+    // Read only bounded, non-content diagnostics from the Android tombstone.
+    // Never copy raw logs, memory dumps, file paths or abort strings to the report.
+    private static final class Proto {
+        final byte[] data;
+        int p, end, field, start, stop;
+        long value;
+        Proto(byte[] b,int a,int z) { data=b; p=a; end=z; }
+        long number() throws IOException {
+            long v=0;
+            for(int i=0;i<64 && p<end;i+=7) {
+                int x=data[p++]&255;
+                v|=(long)(x&127)<<i;
+                if(x<128) return v;
+            }
+            throw new IOException();
+        }
+        boolean next() throws IOException {
+            if(p>=end) return false;
+            int tag=(int)number(); field=tag>>>3;
+            int type=tag&7;
+            value=0;
+            if(type==0) value=number();
+            long len=type==2?number():type==1?8:type==5?4:type==0?0:-1;
+            if(len<0 || len>end-p) throw new IOException();
+            start=p; p+=(int)len; stop=p;
+            return true;
+        }
+        Proto sub(){return new Proto(data,start,stop);}
+        String str(){return new String(data,start,Math.min(512,stop-start),java.nio.charset.StandardCharsets.UTF_8);}
+    }
+    private static String nativeInfo(android.app.ApplicationExitInfo e) {
+        StringBuilder result=new StringBuilder();
+        try(InputStream in=e.getTraceInputStream()){
+            if(in==null) return "";
+            byte[] data=new byte[2*1024*1024];
+            int n=0,k;
+            while(n<data.length && (k=in.read(data,n,data.length-n))>0) n+=k;
+            Proto t=new Proto(data,0,n);
+            long tid=-1;
+            while(t.next()){
+                if(t.field==6) tid=t.value;
+                if(t.field==14){
+                    String msg=t.str().toLowerCase(java.util.Locale.ROOT);
+                    for(String s:new String[]{"stack overflow","stack corruption","out of memory","allocation","scudo","fortify","jni","panic","assertion","mutex","fdsan","terminate"}) {
+                        if(msg.contains(s)){result.append("Abort category: ").append(s).append("\n");break;}
+                    }
+                }
+                if(t.field!=16) continue;
+                Proto entry=t.sub(), thread=null;
+                long id=-2;
+                while(entry.next()){if(entry.field==1) id=entry.value; if(entry.field==2) thread=entry.sub();}
+                if(id!=tid || thread==null) continue;
+                int frames=0;
+                while(thread.next()){
+                    if(thread.field==2){
+                        String name=thread.str();
+                        result.append("Native thread: ").append(name.matches("GLThread.*|model-worker|python|main|RenderThread")?name:"other").append("\n");
+                    }
+                    if(thread.field!=4 || frames++>=16) continue;
+                    Proto f=thread.sub(); long pc=0; String so="unknown";
+                    while(f.next()){
+                        if(f.field==1) pc=f.value;
+                        if(f.field==6){
+                            String base=new File(f.str()).getName();
+                            if(base.matches("[a-zA-Z0-9_.+-]+[.]so")) so=base;
+                        }
+                    }
+                    result.append(so).append("+").append(Long.toHexString(pc)).append(" ");
+                }
+                break;
+            }
+        }catch(Exception unavailable){ /* traces expire independently of exit records */ }
+        return result.length()==0?"":result.toString()+"\n";
+    }
     private void noteExit() {
         try {
             java.util.List<android.app.ApplicationExitInfo> history =
@@ -61,7 +135,9 @@ public final class MainActivity extends Activity {
                         case android.app.ApplicationExitInfo.REASON_CRASH: why = "Java crash"; break;
                         default: why = "reason " + e.getReason();
                     }
+                    // Exit summary
                     out.write("[" + e.getTimestamp()/1000 + "] Android " + why + ", status " + e.getStatus() + ", RSS " + e.getRss() + " KB\n");
+                    if (Build.VERSION.SDK_INT>=31 && e.getReason()==android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) out.write(nativeInfo(e));
                 }
             }
         } catch (Exception unavailable) { android.util.Log.w("RuForma", "Exit history unavailable", unavailable); }

@@ -336,6 +336,7 @@ pub fn run(code: String, scene: Scene) -> mpsc::Receiver<R<Made>> {
         let (a, b) = mpsc::channel::<Ask>();
         std::thread::Builder::new().name("python".into()).stack_size(96 << 20).spawn(move || for (code, scene, tx) in b {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&code, scene))).unwrap_or_else(|_| Err("The script broke something inside RuForma Studio. Nothing was changed. Try doing it another way.".into()));
+            DESK.take(); // Release retained geometry even after an interpreter panic.
             let _ = tx.send(r);
         }).expect("no thread for Python");
         Mutex::new(a)
@@ -400,7 +401,7 @@ struct ModIn { on: bool, #[serde(rename = "mod")] m: Value, target: Option<u64> 
 struct Look { name: String, color: [f32; 4], metallic: f32, roughness: f32, emission: f32, #[serde(default)] keep: Option<(u64, usize)> }
 
 fn collect(mut out: Value, d: Desk, from: Vec<Object>, sky: crate::light::Sky) -> R<Made> {
-    let list: Vec<Left> = serde_json::from_value(out["objects"].clone()).map_err(|e| format!("The script left something RuForma Studio can't read: {e}. Nothing was changed."))?;
+    let list: Vec<Left> = serde_json::from_value(out["objects"].take()).map_err(|e| format!("The script left something RuForma Studio can't read: {e}. Nothing was changed."))?;
     let shapes: Vec<Flat> = serde_json::from_value(out["meshes"].take()).map_err(|e| format!("The script left a mesh RuForma Studio can't read: {e}. Nothing was changed."))?;
     let shapes: Vec<R<Arc<Mesh>>> = shapes.into_iter().map(|m| match m.kept { Some(i) => d.kept.get(i).map(|m| (**m).clone()).ok_or("a mesh is gone".into()), None => round(m) }.map(|mut m| { m.compact(&|_| false); Arc::new(m) })).collect();
     let ids: HashMap<u64, u64> = list.iter().map(|l| (l.key, l.id.unwrap_or_else(new_id))).collect();
