@@ -34,13 +34,14 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         if (Build.VERSION.SDK_INT >= 28) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
-            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }
         if (Build.VERSION.SDK_INT >= 30) new Thread(this::noteExit, "exit-report").start();
         screen = new Screen();
         setContentView(screen);
         screen.requestFocus();
+        screen.post(this::immerse);
     }
     // Save only OS diagnostics, locally, for the user's Copy problem report button.
     @android.annotation.TargetApi(30)
@@ -90,7 +91,7 @@ public final class MainActivity extends Activity {
         }
         super.onPause();
     }
-    @Override protected void onResume() { super.onResume(); rest(); screen.onResume(); }
+    @Override protected void onResume() { super.onResume(); rest(); screen.onResume(); screen.post(this::immerse); }
     @Override protected void onDestroy() { rest(); super.onDestroy(); }
     /** The drawing thread still takes jobs while there is nothing to draw on. */
     private void work() { if (away) screen.queueEvent(() -> { final boolean on = Core.work(); hands.post(() -> { if (!away) return; if (on) hands.postDelayed(work, 250); else rest(); }); }); }
@@ -237,6 +238,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets a = i.getInsets(WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 l = a.left; t = a.top; r = a.right; b = a.bottom;
+                if (!i.isVisible(WindowInsets.Type.ime()) && i.isVisible(WindowInsets.Type.systemBars())) post(MainActivity.this::immerse);
                 size();
             }
             return i;

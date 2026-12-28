@@ -33,6 +33,9 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x=4.;
+                if icon(ui,ph::CORNERS_OUT,self.fullscreen,32.,"Fullscreen (F11)").clicked() {
+                    self.fullscreen=true; self.sheet=None;
+                }
                 for (c,title) in [(C::Save,"Save project"),(C::Search,"Find command"),(C::Panel,"Toggle side panels")] {
                     if ui.available_width()>38. && icon(ui,cmd_icon(c),c==C::Panel && self.side,32.,title).clicked(){*act=Some(c);}
                 }
@@ -122,7 +125,7 @@ impl App {
             ui.separator();
             ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
                 if width>=850. { self.viewbar(ui,true,act); }
-                else if icon(ui,ph::CORNERS_OUT,false,32.,"Focus selection").clicked(){*act=Some(C::FrameSel);}
+                else if icon(ui,ph::MAGNIFYING_GLASS_PLUS,false,32.,"Focus selection").clicked(){*act=Some(C::FrameSel);}
                 if width>=1160. {ui.separator(); self.viewbar(ui,false,act);}
                 else if icon(ui,ph::MAGNET,self.ed.snap,32.,"Snapping").clicked(){*act=Some(C::Snap);}
                 ui.separator();

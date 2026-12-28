@@ -11,6 +11,7 @@ fn e(p: V2, r: Rect) -> Pos2 { pos2(p.x + r.left(), p.y + r.top()) }
 
 #[derive(Default)]
 pub struct View {
+    pub guests: crate::visitors::Guests,
     pub mouse: V2,
     pub size: V2,
     drag: Drag,
@@ -72,8 +73,9 @@ impl View {
         if ed.cam.tick(dt) { ui.ctx().request_repaint(); }
 
         if let Some(rd) = rd {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-            let f = ed.frame();
+            if !ed.scene.sky.plain { ui.ctx().request_repaint_after(std::time::Duration::from_millis(200)); }
+            let mut f = ed.frame();
+            self.guests.draw(&mut f,ui.ctx(),ed.now,r,dt);
             let rd = rd.clone();
             ui.painter().add(egui::PaintCallback { rect: r, callback: Arc::new(egui_glow::CallbackFn::new(move |info, p| {
                 let v = info.viewport_in_pixels();
@@ -81,6 +83,7 @@ impl View {
             })) });
         }
         self.flare(ui, ed, r);
+        self.guests.labels(ui.painter(),r);
         self.overlays(ui, ed, &resp, r);
         act = act.or(self.hud(ui, ed, r, dt));
         act
@@ -89,7 +92,7 @@ impl View {
     /// Glare and lens reflections while the sun is in view and nothing stands in front of it.
     fn flare(&self, ui: &Ui, ed: &mut Editor, r: Rect) {
         let sky = crate::light::Sky::default();
-        if ed.cam.ortho || ed.shading == Shading::Wire || sky.time <= 6.2 || sky.time >= 17.8 { return; }
+        if ed.scene.sky.plain || ed.cam.ortho || ed.shading == Shading::Wire || sky.time <= 6.2 || sky.time >= 17.8 { return; }
         let Some(s) = ed.cam.project(ed.cam.eye() + sky.day().dir * 1000.0, self.size) else { return };
         if s.x < 0.0 || s.y < 0.0 || s.x > self.size.x || s.y > self.size.y || ed.pick_obj(s, self.size).is_some() { return; }
         let p = ui.painter().with_clip_rect(r);

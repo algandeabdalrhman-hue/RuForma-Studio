@@ -46,6 +46,10 @@ struct KeyIn { time: f32, #[serde(rename = "move")] shift: Option<Vec3>, turn: O
 type R<T> = Result<T, String>;
 
 pub fn run(ed: &mut Editor, tool: &str, args: &Value) -> R<Out> {
+    run_tracked(ed,tool,args,&mut vec![])
+}
+
+pub fn run_tracked(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<crate::camera::Camera>) -> R<Out> {
     match tool {
         "get_scene" => Ok(Out::Text(describe(ed))),
         "undo" => { ed.undo(); Ok(Out::Text(ed.toast.last().map(|t| t.0.clone()).unwrap_or_default())) }
@@ -99,12 +103,14 @@ pub fn run(ed: &mut Editor, tool: &str, args: &Value) -> R<Out> {
         "redo" => { ed.redo(); Ok(Out::Text(ed.toast.last().map(|t| t.0.clone()).unwrap_or_default())) }
         "look_around" => {
             let mut e = craft::double(ed, time(args)?);
+            e.cam.ortho=false;
             let only = match args["object"].as_str() { Some(n) => Some(find(ed, &Some(n.into()))?), None => None };
             let mut l = vec![];
             let mut names = vec![];
             if let (Some(a), Some(b)) = (vec3(args, "from")?, vec3(args, "at")?) {
                 if a.distance(b) < 1e-3 { return Err("from and at are the same place".into()); }
                 craft::aim(&mut e, a, b);
+                route.push(e.cam);
                 l.push(crate::soft::picture(&e.frame(), 960, 600)); names.push("your own view");
             } else {
                 let want: Vec<&str> = match args["views"].as_array() { Some(v) if !v.is_empty() => v.iter().filter_map(Value::as_str).take(9).collect(), _ => vec!["corner", "front", "right", "back corner", "back", "top"] };
@@ -113,6 +119,7 @@ pub fn run(ed: &mut Editor, tool: &str, args: &Value) -> R<Out> {
                     let v = craft::VIEWS.iter().find(|x| x.0 == v).ok_or_else(|| format!("There is no view called {v}. There are: {}", craft::VIEWS.map(|v| v.0).join(", ")))?;
                     e.cam.view(v.1, v.2); craft::settle(&mut e); craft::frame(&mut e, only);
                     craft::fit(&mut e, only, w as f32 / h as f32, &[v.1]);
+                    route.push(e.cam);
                     l.push(crate::soft::picture(&e.frame(), w, h)); names.push(v.0);
                 }
             }
@@ -994,7 +1001,7 @@ fn describe(ed: &Editor) -> String {
         }))
     }).collect();
     let k = scene.sky;
-    json!({ "three_js":"build op mesh accepts BufferGeometry.toJSON as a JSON string in text (Y up). Native vertices/faces use Z up.", "roblox_export": {"budget":20000,"source_triangles_before_modifiers":scene.objects.iter().filter(|o|o.visible).map(|o|o.mesh.tri_count()).sum::<usize>(),"organization":"Use build edit steps to name parts Vehicle/Chassis/Door. Slash paths create nested Roblox Models, keep world transforms and anchor parts. Use GLB for visual meshes."}, "object_count": scene.objects.len(), "lighting": { "time_of_day": k.time, "sun": k.sun, "shadows": k.shadows, "baseplate": k.base }, "animation": { "length": scene.clip.length as f64 / 60.0, "looped": scene.clip.looped }, "sounds": scene.sounds.iter().map(|s| json!({ "name": s.name, "length": s.length, "looped": s.looped, "plays": s.plays, "layers": s.layers.iter().map(|l| &l.name).collect::<Vec<_>>() })).collect::<Vec<_>>(), "references": scene.refs.iter().map(|r| json!({ "name": r.name, "seconds": r.frames.len() as f32 * r.every })).collect::<Vec<_>>(), "objects": l }).to_string()
+    json!({ "camera":"Fly your named cube using look_around with from and at as [x,y,z], Z up, or views for a tour. Your camera is independent of the user.", "three_js":"build op mesh accepts BufferGeometry.toJSON as a JSON string in text (Y up). Native vertices/faces use Z up.", "roblox_export": {"budget":20000,"source_triangles_before_modifiers":scene.objects.iter().filter(|o|o.visible).map(|o|o.mesh.tri_count()).sum::<usize>(),"organization":"Use build edit steps to name parts Vehicle/Chassis/Door. Slash paths create nested Roblox Models, keep world transforms and anchor parts. Use GLB for visual meshes."}, "object_count": scene.objects.len(), "lighting": { "time_of_day": k.time, "sun": k.sun, "shadows": k.shadows, "baseplate": k.base }, "animation": { "length": scene.clip.length as f64 / 60.0, "looped": scene.clip.looped }, "sounds": scene.sounds.iter().map(|s| json!({ "name": s.name, "length": s.length, "looped": s.looped, "plays": s.plays, "layers": s.layers.iter().map(|l| &l.name).collect::<Vec<_>>() })).collect::<Vec<_>>(), "references": scene.refs.iter().map(|r| json!({ "name": r.name, "seconds": r.frames.len() as f32 * r.every })).collect::<Vec<_>>(), "objects": l }).to_string()
 }
 
 pub fn jpeg(i: &egui::ColorImage) -> R<String> { jpeg_of(i, 1100) }

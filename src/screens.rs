@@ -101,7 +101,46 @@ pub enum MenuAct { New(Start), Open, Import, Recent(String), Link, About, Update
 #[allow(dead_code)]
 pub enum Start { Cube, Empty, Sculpt, Vfx, Dummy }
 
-pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<MenuAct> {
+#[derive(Default)]
+pub struct Starters {
+    pub plain: bool,
+    frames: Option<[std::sync::Arc<crate::render::Frame>; 2]>,
+}
+impl Starters {
+    pub fn clear(&mut self) { self.frames=None; }
+    fn preview(&mut self, index:usize, p:&Painter, rect:Rect, rd:&Option<std::sync::Arc<std::sync::Mutex<crate::render::Renderer>>>) {
+        use egui_glow::glow::HasContext;
+        let Some(rd)=rd.clone() else {return};
+        let plain=self.plain;
+        let frames=self.frames.get_or_insert_with(|| [Start::Empty,Start::Dummy].map(|start| {
+            let mut ed=crate::editor::Editor::new(crate::starter(start));
+            ed.scene.sky.plain=plain;
+            ed.grid=false;
+            if start==Start::Dummy {
+                if let Ok(objects)=crate::io::dummy() {ed.insert(objects,"Dummy",Some(2.));}
+                ed.sel.clear();
+                ed.cam.view(-1.23,0.13);
+                ed.frame_all();
+                for _ in 0..80 { if !ed.cam.tick(0.05) {break;} }
+                ed.cam.dist*=0.91;
+            } else {
+                ed.cam.pitch=0.14;
+                ed.cam.dist=14.;
+            }
+            std::sync::Arc::new(ed.frame())
+        }));
+        let frame=frames[index].clone();
+        let scale=p.ctx().pixels_per_point();
+        let r=Rect::from_min_size(pos2((rect.min.x*scale).round()/scale,(rect.min.y*scale).round()/scale),vec2((rect.width()*scale).floor()/scale,(rect.height()*scale).floor()/scale));
+        p.add(egui::PaintCallback{rect:r,callback:std::sync::Arc::new(egui_glow::CallbackFn::new(move |info, painter| {
+            let v=info.viewport_in_pixels();
+            let target=painter.intermediate_fbo().or_else(||unsafe {painter.gl().get_parameter_framebuffer(egui_glow::glow::DRAW_FRAMEBUFFER_BINDING)});
+            rd.lock().unwrap().paint(painter.gl(),&frame,[v.left_px,v.from_bottom_px,v.width_px,v.height_px],target);
+        }))});
+    }
+}
+
+pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String], cards:&mut Starters, rd:&Option<std::sync::Arc<std::sync::Mutex<crate::render::Renderer>>>) -> Option<MenuAct> {
     let r = ui.max_rect();
     let p = ui.painter().clone();
     p.rect_filled(r, 0.0, BG);
@@ -116,7 +155,6 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
     let narrow = r.width() < 520.0;
     let low = r.height() < 480.0;
     let mut out = None;
-    let enter = |i: f32| ease((t - i * 0.05) / 0.45);
     let button = |ui: &mut Ui, rc: Rect, id: &str| {
         let q = ui.interact(rc, ui.id().with(id), Sense::click());
         if q.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand); }
@@ -150,25 +188,36 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
     let body_w = if columns { width*0.62 } else { width.min(740.0) };
     let left = if columns {x} else {r.center().x-body_w*0.5};
     let h = (bottom-header.bottom()).max(60.0);
-    let y = header.bottom()+((h-290.0)*0.35).max(0.0)+if low {36.0} else {52.0};
-    p.text(pos2(left,y-21.0),Align2::LEFT_CENTER,"CREATE  /  NEW PROJECT",bold(if low {16.0} else {21.0}),TEXT);
+    let y = header.bottom()+((h-290.0)*0.35).max(0.0)+if low {42.0} else {52.0};
+    if body_w>325. {
+        p.text(pos2(left,y-23.),Align2::LEFT_CENTER,"New project",bold(if low {16.} else {20.}),TEXT);
+    }
+    let sw=if body_w>325. { (body_w*0.23).clamp(78.,116.) } else { (body_w-6.)*0.5 };
+    for (i,(plain,title)) in [(true,"Default"),(false,"Unreal")].into_iter().enumerate() {
+        let rect=Rect::from_min_size(pos2(left+body_w-sw-(1-i) as f32*(sw+6.),y-40.),vec2(sw,33.));
+        let q=button(ui,rect,title);
+        if q.clicked() && cards.plain!=plain { cards.plain=plain; cards.clear(); }
+        let on=cards.plain==plain;
+        p.rect_filled(rect,6.,if on {RED} else if q.hovered(){HOVER}else{PANEL});
+        p.text(rect.center(),Align2::CENTER_CENTER,title,bold(13.),Color32::WHITE);
+    }
     let cw = (body_w-12.0)*0.5;
     let reserve = if !columns && !recent.is_empty() && h>200.0 {72.0} else {0.0};
     let ch = (bottom-y-12.0-reserve).clamp(52.0,220.0);
-    for (i,(st,title,caption)) in [(Start::Empty,"Empty scene","Build from scratch"),(Start::Dummy,"Dummy scene","Start with a character")].into_iter().enumerate() {
+    for (i,(st,title,caption)) in [(Start::Empty,"Empty baseplate","Build from scratch"),(Start::Dummy,"Start with dummy","Character ready to pose")].into_iter().enumerate() {
         let b = Rect::from_min_size(pos2(left+i as f32*(cw+12.0),y),vec2(cw,ch));
         let q = button(ui,b,title);
-        let b=if q.is_pointer_button_down_on(){b.shrink(3.)}else if q.hovered(){b.expand(2.)}else{b};
         let accent = if i==0 {red} else {Color32::from_rgb(255,85,98)};
         p.rect_filled(b,12.0,if q.hovered() {HOVER} else if i==0 {Color32::from_rgb(33,10,14)} else {Color32::from_rgb(19,16,18)});
         p.rect_stroke(b,12.0,Stroke::new(1.0,if q.hovered() {accent} else {LINE}),StrokeKind::Inside);
         let clip = p.with_clip_rect(b.shrink(2.0));
-        if ch>75.0 { art(&clip,st,b.center()-vec2(0.0,18.0),((ch-52.0)*0.24).min(cw*0.16),t*0.52,enter(i as f32),0.0); }
-        let sub = ch>112.0 && cw>165.0;
+        let sub = ch>135.0 && cw>190.0;
+        let preview=Rect::from_min_max(b.min+vec2(4.,4.),b.max-vec2(4.,if sub {55.}else{39.}));
+        if preview.height()>6. { cards.preview(i,&clip,preview,rd); }
         let row = b.left_bottom()+vec2(12.0,if sub {-37.0} else {-21.0});
-        clip.text(row,Align2::LEFT_CENTER,title,bold(if cw<180.0 {12.0} else {16.0}),TEXT);
+        clip.text(row,Align2::LEFT_CENTER,title,bold(if cw<190.0 {11.0} else {15.0}),TEXT);
         if sub {clip.text(row+vec2(0.0,19.0),Align2::LEFT_CENTER,caption,font(11.5),DIM);}
-        if cw>170.0 {glyph(&clip,pos2(b.right()-21.0,row.y),ph::PLUS,19.0,accent);}
+        if cw>205.0 {glyph(&clip,pos2(b.right()-21.0,row.y),ph::PLUS,19.0,accent);}
         if q.clicked() { out=Some(MenuAct::New(st)); }
     }
     let rx = if columns {left+body_w+24.0} else {left};
@@ -211,57 +260,3 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
     out
 }
 
-/// Small lit solids for the cards.
-fn art(p: &Painter, s: Start, c: Pos2, k: f32, t: f32, a: f32, hot: f32) {
-    use crate::prims::*;
-    let show = |pr: Prim, o: PrimOpts, c: Pos2, k: f32, t: f32, base: [f32; 3], wire: f32| {
-        let m = build(pr, &o);
-        let (sn, cs) = t.sin_cos();
-        let turn = |v: glam::Vec3| glam::Vec3::new(v.x * cs - v.y * sn, v.x * sn + v.y * cs, v.z);
-        let q: Vec<glam::Vec3> = m.pos.iter().map(|v| turn(*v)).collect();
-        // Seen from the front and a little above.
-        let flat = |v: glam::Vec3| c + vec2(v.x, -v.z * 0.93 - v.y * 0.37) * k;
-        let (eye, sun) = (glam::Vec3::new(0.0, -0.93, 0.37), glam::Vec3::new(-0.55, -0.6, 0.75).normalize());
-        let mut mesh = Mesh::default();
-        let mut lines = vec![];
-        for f in &m.faces {
-            let l: Vec<glam::Vec3> = f.v.iter().map(|v| q[*v as usize]).collect();
-            if l.len() < 3 { continue; }
-            let n = (0..l.len()).map(|i| l[i].cross(l[(i + 1) % l.len()])).sum::<glam::Vec3>().normalize_or_zero();
-            let rim = n.dot(eye);
-            if rim <= 0.0 { continue; }
-            let lit = 0.16 + 0.84 * n.dot(sun).max(0.0);
-            // Warm light wraps the edges when the card is live.
-            let edge = (1.0 - rim).powi(3) * (0.18 + hot * 0.9);
-            let ch = |i: usize, h: f32| ((base[i] * lit + h * edge).min(1.0) * 255.0) as u8;
-            let col = fade(Color32::from_rgb(ch(0, 1.0), ch(1, 0.55), ch(2, 0.25)), a);
-            let b = mesh.vertices.len() as u32;
-            for v in &l { mesh.colored_vertex(flat(*v), col); }
-            for i in 2..l.len() as u32 { mesh.add_triangle(b, b + i - 1, b + i); }
-            for i in 0..l.len() { lines.push([flat(l[i]), flat(l[(i + 1) % l.len()])]); }
-        }
-        p.add(mesh);
-        for l in lines { p.line_segment(l, Stroke::new(1.0, fade(mix(Color32::WHITE, HOT, hot * 0.5), a * wire))); }
-    };
-    let d = |p: Prim| p.defaults();
-    match s {
-        // A little standing figure.
-        Start::Dummy => {
-            let col = fade(Color32::from_rgb(238, 190, 40), a);
-            let at = |x: f32, y: f32| c + vec2(x, y) * k;
-            p.circle_filled(at(0.0, -0.95), k * 0.26, col);
-            for (from, to, w) in [((0.0, -0.55), (0.0, 0.15), 0.46), ((-0.3, -0.5), (-0.62, 0.2), 0.16), ((0.3, -0.5), (0.62, 0.2), 0.16), ((-0.14, 0.2), (-0.26, 1.05), 0.2), ((0.14, 0.2), (0.26, 1.05), 0.2)] {
-                p.line_segment([at(from.0, from.1), at(to.0, to.1)], Stroke::new(w * k, col));
-            }
-        }
-        Start::Cube => show(Prim::Cube, d(Prim::Cube), c, k * 0.86, t + 0.5, [0.80; 3], 0.55),
-        Start::Sculpt => show(Prim::IcoSphere, PrimOpts { seg: 4, ..d(Prim::IcoSphere) }, c, k * 1.12, t, [0.80, 0.62, 0.54], 0.045),
-        Start::Vfx => {
-            // The real thing, drawn small.
-            let mut l = vec![];
-            crate::vfx::preset("Fire").unwrap().at(t as f64 * 2.9 + 2.0, glam::Vec3::ZERO, glam::Quat::IDENTITY, 1.0, &mut l);
-            for q in &l { if q.look != crate::vfx::Look::Smoke { let [r, g, b, o] = q.col; let v = Color32::from_rgba_premultiplied((r * o * 110.0) as u8, (g * o * 110.0) as u8, (b * o * 110.0) as u8, 0); glow(p, c + vec2(q.pos.x, 0.75 - q.pos.z) * k * 1.05, (q.size * k * 0.85).max(1.5), fade(v, a)); } }
-        }
-        Start::Empty => { let n = c + vec2(0.0, k * 0.3); for (v, col) in [(glam::Vec3::X, AXIS[0]), (glam::Vec3::Y, AXIS[1]), (glam::Vec3::Z, AXIS[2])] { let (sn, cs) = (t + 0.5).sin_cos(); let v = glam::Vec3::new(v.x * cs - v.y * sn, v.x * sn + v.y * cs, v.z); let e = n + vec2(v.x, -v.z * 0.93 - v.y * 0.37) * k * 1.25; p.line_segment([n, e], Stroke::new(2.0, fade(col, a))); p.circle_filled(e, 4.0, fade(col, a)); } p.circle_filled(n, 3.0, fade(Color32::WHITE, a)); }
-    }
-}

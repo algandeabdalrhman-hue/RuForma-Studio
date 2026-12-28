@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 /// The world's own light, kept with the project.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Sky { /** Hour of the day. */ pub time: f32, pub sun: f32, pub shadows: bool, pub base: bool }
-impl Default for Sky { fn default() -> Self { Sky { time: 15.0, sun: 1.25, shadows: true, base: true } } }
+pub struct Sky { pub plain: bool, /** Hour of the day. */ pub time: f32, pub sun: f32, pub shadows: bool, pub base: bool }
+impl Default for Sky { fn default() -> Self { Sky { plain: false, time: 15.0, sun: 1.25, shadows: true, base: true } } }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Bulb { Point, Spot }
@@ -29,6 +29,10 @@ impl Sky {
     pub fn limit(&mut self) { self.time = if self.time.is_finite() { self.time.rem_euclid(24.0) } else { 14.0 }; self.sun = if self.sun.is_finite() { self.sun.clamp(0.0, 5.0) } else { 1.0 }; }
     pub fn day(&self) -> Day {
         let v = Vec3::new;
+        if self.plain {
+            return Day { dir:v(0.45,-0.5,0.9).normalize(), sun:Vec3::splat(0.86),
+                up:Vec3::splat(0.54), down:Vec3::splat(0.27), top:Vec3::splat(0.44), low:Vec3::splat(0.44) };
+        }
         if self.time == 15.0 {
             return Day { dir: v(0.92*0.70710677, 0.30, 0.95*0.70710677).normalize(),
                 sun:v(1.0,0.80,0.44)*self.sun, up:v(0.52,0.67,0.90)*0.76, down:v(0.34,0.27,0.17)*0.76,

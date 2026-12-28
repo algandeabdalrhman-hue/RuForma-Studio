@@ -118,7 +118,7 @@ float shade(vec3 p, vec3 n){ if(!sh) return 1.; vec3 c=(smat*vec4(p+n*soff,1.)).
 vec3 lamps(vec3 p, vec3 n){ vec3 c=vec3(0.); for(int i=0;i<nl;i++){ vec3 d=lp[i].xyz-p; float q=dot(d,d)/(lp[i].w*lp[i].w); if(q>=1.) continue; d=normalize(d); float k=(1.-q)*(1.-q)*max(dot(n,d),0.); if(lc[i].w>-1.5) k*=smoothstep(lc[i].w,mix(lc[i].w,1.,.25),dot(-d,ld[i])); c+=lc[i].rgb*k; } return c; }
 vec3 amb(vec3 n){ return mix(ambd,ambu,n.z*.5+.5); }
 ";
-const SKY_F: &str = "in vec3 a,b; out vec4 o; uniform float time;
+const SKY_F: &str = "in vec3 a,b; out vec4 o; uniform float time; uniform bool plain;
 
 #define MOBILE 1
 const float tod=15.;
@@ -290,6 +290,7 @@ vec3 sky(vec3 rd){
 
 
 void main(){
+ if(plain){o=vec4(vec3(.72),1.);return;}
  vec3 d=normalize(b-a);
  vec3 c=sky(vec3(d.x,d.z,-d.y));
  c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);
@@ -298,7 +299,7 @@ void main(){
 /// Half the width of the baseplate, and the size of one square.
 pub const PLATE: f32 = 1024.0;
 const PLATE_V: &str = "uniform mat4 vp; out vec3 wp; void main(){ vec2 q=vec2((gl_VertexID&1)==0?-1.:1.,(gl_VertexID&2)==0?-1.:1.); wp=vec3(q*SIZE,0.); gl_Position=vp*vec4(wp,1.); }";
-const PLATE_F: &str = "in vec3 wp; uniform vec3 eye; out vec4 o;
+const PLATE_F: &str = "in vec3 wp; uniform vec3 eye; uniform bool plain; out vec4 o;
 
 #define MOBILE 1
 const float tod=15.;
@@ -611,6 +612,11 @@ vec3 lighting(
 
 
 void main(){
+ if(plain){
+   vec3 n=vec3(0.,0.,1.);
+   o=vec4(vec3(.39+.13*shade(wp,n))+.18*lamps(wp,n),1.);
+   return;
+ }
  vec3 p=vec3(wp.x,wp.z,-wp.y);
  vec3 v=eye-wp;
  vec3 a=concrete(p,vec3(0.,1.,0.),vec3(.285,.31,.355),length(v),true);
@@ -623,9 +629,10 @@ void main(){ vec4 w = model*vec4(p,1.); wp=w.xyz; wn=nm*n; vuv=uv; vmk=mk; gl_Po
 const LIT_F: &str = "in vec3 wp, wn; in vec2 vuv; in float vmk; out vec4 o;
 uniform vec3 eye, right, up, fwd; uniform vec4 color; uniform vec3 mre; uniform int mode; uniform bool has_tex, checker, ortho; uniform sampler2D tex; uniform float alpha;
 uniform vec3 top, low;
-uniform bool floor_on;
+uniform bool floor_on, plain;
 // What a surface mirrors: the sky with soft clouds and the glare around the sun above, matte concrete below.
 vec3 env(vec3 p, vec3 d, float r, float s){
+  if(plain) return mix(vec3(.23),vec3(.55),smoothstep(-.08-r*.6,.08+r*.6,d.z));
   float up=max(d.z,0.), g=(1.-r)*(1.-r); vec3 c=mix(low,top,pow(up,.55));
   vec2 q=d.xy/(up+.22); float n=sin(q.x*1.7+sin(q.y*1.3)*1.2)*sin(q.y*2.1+sin(q.x*.9+1.)*1.4);
   c=mix(c,ambu*1.1+sunc*.75,smoothstep(.05,.75,n)*smoothstep(.03,.3,up)*.6*g);
@@ -819,6 +826,7 @@ impl Renderer {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         dir.to_array().map(f32::to_bits).hash(&mut h);
         for o in &f.objs {
+            if o.ver == u64::MAX { continue; } // View-only camera bodies never cast shadows.
             (o.id, o.ver, o.model.to_cols_array().map(f32::to_bits)).hash(&mut h);
             o.mats.iter().for_each(|m| (m.color[3] < 0.5).hash(&mut h));
             for i in 0..8 { let p = o.model.transform_point3(Vec3::new(if i & 1 == 0 { o.bb.0.x } else { o.bb.1.x }, if i & 2 == 0 { o.bb.0.y } else { o.bb.1.y }, if i & 4 == 0 { o.bb.0.z } else { o.bb.1.z })); if p.is_finite() { b = Some(b.map_or((p, p), |(a, c)| (a.min(p), c.max(p)))); } }
@@ -860,6 +868,7 @@ impl Renderer {
         gl.use_program(Some(self.flat));
         gl.uniform_1_f32(gl.get_uniform_location(self.flat, "bias").as_ref(), 0.0);
         for o in &f.objs {
+            if o.ver == u64::MAX { continue; }
             let Some(g) = self.objs.get(&o.id) else { continue };
             gl.uniform_matrix_4_f32_slice(gl.get_uniform_location(self.flat, "mvp").as_ref(), false, &(self.sun_mat * o.model).to_cols_array());
             gl.bind_vertex_array(Some(g.vao));
@@ -872,6 +881,7 @@ impl Renderer {
     unsafe fn lights(&self, gl: &glow::Context, p: glow::Program, f: &Frame, d: &crate::light::Day, sh: bool) {
         let u = |n: &str| gl.get_uniform_location(p, n);
         for (n, v) in [("sund", d.dir), ("sunc", d.sun), ("ambu", d.up), ("ambd", d.down), ("top", d.top), ("low", d.low)] { gl.uniform_3_f32(u(n).as_ref(), v.x, v.y, v.z); }
+        gl.uniform_1_i32(u("plain").as_ref(), f.sky.plain as i32);
         gl.uniform_1_i32(u("sh").as_ref(), sh as i32);
         // Shadow samplers and picture samplers may not share a unit, even unused.
         gl.uniform_1_i32(u("sm").as_ref(), 1);
@@ -892,7 +902,8 @@ impl Renderer {
     pub fn paint(&mut self, gl: &glow::Context, f: &Frame, vp: [i32; 4], target: Option<glow::Framebuffer>) {
         let [x, y, w, h] = vp;
         if w < 2 || h < 2 { return; }
-        self.upload(gl, f);
+        // Keep the dummy's GPU buffers between the two menu cards.
+        if !f.objs.is_empty() || f.grid { self.upload(gl, f); }
         let m = f.cam.view_proj(w as f32 / h as f32);
         let mf = m.to_cols_array();
         unsafe {
@@ -935,7 +946,7 @@ impl Renderer {
                     }
                 }
             }
-            let day = crate::light::Sky::default().day();
+            let day = crate::light::Sky {plain:f.sky.plain,..Default::default()}.day();
             let lit = f.shading != Shading::Wire;
             let sh = lit && crate::light::Sky::default().shadows && !f.xray && self.shadows(gl, f, day.dir);
             self.target(gl, w, h);
@@ -957,6 +968,7 @@ impl Renderer {
                 gl.depth_mask(false);
                 gl.disable(glow::DEPTH_TEST);
                 gl.use_program(Some(self.sky));
+                gl.uniform_1_i32(u(self.sky,"plain").as_ref(),f.sky.plain as i32);
                 static CLOCK: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
                 gl.uniform_1_f32(u(self.sky,"time").as_ref(), CLOCK.get_or_init(std::time::Instant::now).elapsed().as_secs_f32());
                 gl.uniform_matrix_4_f32_slice(u(self.sky, "ivp").as_ref(), false, &m.inverse().to_cols_array());

@@ -245,6 +245,7 @@ pub fn picture_at(f: &Frame, w: usize, h: usize, fine: bool) -> egui::ColorImage
             let (o, d) = f.cam.ray(Vec2::new(x as f32 + 0.5, y as f32 + 0.5), Vec2::new(bw as f32, bh as f32));
             let s = d.dot(day.dir).max(0.0);
             let (mut c, mut z) = (l.sky(d) + day.sun * (s.powf(900.0) * 4.0 + s.powf(24.0) * 0.12), 1.0);
+            if f.sky.plain { c = Vec3::splat(0.36); }
             let t = -o.z / d.z;
             let p = o + d * t;
             if f.sky.base && t > 0.0 && p.x.abs() < PLATE && p.y.abs() < PLATE {
@@ -255,7 +256,7 @@ pub fn picture_at(f: &Frame, w: usize, h: usize, fine: bool) -> egui::ColorImage
                     let k = odd + (0.5 - odd) * step(0.3, 1.0, f.cam.px(p, bh as f32) / d.z.abs().max(1e-3) / 2.0);
                     let g = Vec3::splat(0.235 + 0.165 * k) * (l.amb(Vec3::Z) + day.sun * day.dir.z.max(0.0) * l.shade(p, Vec3::Z) + l.lamps(p, Vec3::Z));
                     let e = (p - eye).length() / fog;
-                    (c, z) = (g.lerp(day.low, 1.0 - (-e * e).exp()), q.z / q.w);
+                    (c, z) = (if f.sky.plain { Vec3::splat(0.115 + 0.055*l.shade(p,Vec3::Z)) } else { g.lerp(day.low, 1.0 - (-e * e).exp()) }, q.z / q.w);
                 }
             }
             col.push(show(c));

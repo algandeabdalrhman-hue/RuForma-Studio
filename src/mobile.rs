@@ -123,7 +123,9 @@ fn frame() -> i32 {
 fn draw_frame() -> i32 {
     with(|a| {
         let s = a.scale;
-        let rect = Rect::from_min_max(pos2(a.inset[0], a.inset[1]) / s, pos2(a.size[0] - a.inset[2], a.size[1] - a.inset[3]) / s);
+        let rect = if a.app.fullscreen && !a.ctx.wants_keyboard_input() {
+            Rect::from_min_size(Pos2::ZERO,vec2(a.size[0],a.size[1])/s)
+        } else { Rect::from_min_max(pos2(a.inset[0], a.inset[1]) / s, pos2(a.size[0] - a.inset[2], a.size[1] - a.inset[3]) / s) };
         if !(rect.width() >= 32.0 && rect.height() >= 32.0) { return 100; }
         let mut raw = RawInput { screen_rect: Some(rect), time: Some(a.t0.elapsed().as_secs_f64()), max_texture_side: Some(a.painter.max_texture_side().min(2048)), focused: true, events: std::mem::take(&mut a.events), ..Default::default() };
         let v = raw.viewports.entry(ViewportId::ROOT).or_default();

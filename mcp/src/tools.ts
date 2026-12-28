@@ -257,7 +257,7 @@ export const TOOLS = [
   {
     name: "screenshot",
     title: "See the 3D view",
-    description: "Take a picture of the 3D view. Choosing a view other than current moves the user's camera and frames the whole scene. Give time to freeze animations and particle effects at that moment.",
+    description: "Take a picture of the 3D view. On RuForma 1.0.20+, a named view moves your floating camera cube and leaves the user's camera in place. Give time to freeze animations and particle effects at that moment.",
     inputSchema: { type: "object", properties: { view: { type: "string", enum: ["current", "corner", "front", "back", "left", "right", "top"], default: "current" }, time: num("Seconds into the animation or effects, such as 0.3 for the peak of an explosion. Pauses them there.") }, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },

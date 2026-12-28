@@ -7,7 +7,7 @@ use glam::Vec3;
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Tab { #[default] Object, Mods, Mat, Sculpt, Scene, Fx }
 #[derive(Default)]
-pub struct Panels { pub tab: Tab, sculpting: bool, filter: String, rename: Option<(u64, String)>, snap: Option<Snap>, open: bool, mat: usize, drag_from: Option<usize>, layer: usize, was: Option<u64>, /** The explorer has its own panel. */ pub split: bool }
+pub struct Panels { pub props_hidden: bool, pub explorer_hidden: bool, pub tab: Tab, sculpting: bool, filter: String, rename: Option<(u64, String)>, snap: Option<Snap>, open: bool, mat: usize, drag_from: Option<usize>, layer: usize, was: Option<u64>, /** The explorer has its own panel. */ pub split: bool }
 
 fn label(ui: &mut Ui, s: &str) { ui.allocate_ui_with_layout(vec2(94.0, 26.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_size(vec2(94.0, 26.0)); ui.add(Label::new(RichText::new(s).color(DIM)).truncate()); }); }
 fn row<R>(ui: &mut Ui, s: &str, f: impl FnOnce(&mut Ui) -> R) -> R { ui.allocate_ui_with_layout(vec2(ui.available_width(), 26.0), Layout::left_to_right(Align::Center), |ui| { label(ui, s); f(ui) }).inner }
@@ -77,7 +77,7 @@ impl Panels {
             if lamp && matches!(self.tab, Tab::Mods | Tab::Mat) { self.tab = Tab::Object; }
             self.was = id;
         }
-        if !phone && self.split { ui.horizontal(|ui| {glyph_title(ui,ph::SLIDERS_HORIZONTAL,"Properties");}); ui.separator(); ui.add_space(4.0); }
+        if !phone && self.split { ui.horizontal(|ui| {glyph_title(ui,ph::SLIDERS_HORIZONTAL,"Properties"); ui.with_layout(Layout::right_to_left(Align::Center),|ui| {if btn(ui,"-").on_hover_text("Minimize Properties").clicked(){self.props_hidden=true;}});}); ui.separator(); ui.add_space(4.0); }
         if !phone && self.tab == Tab::Scene { self.tab = Tab::Object; }
         let mut t = if ed.mode == Mode::Sculpt { vec![(Tab::Sculpt, "Brush")] } else { if fx { vec![(Tab::Fx, "Effect"), (Tab::Object, "Object")] } else if ed.vfx { vec![(Tab::Fx, "Effects")] } else if lamp { vec![(Tab::Object, "Light")] } else { vec![(Tab::Object, "Object"), (Tab::Mods, "Modifiers")] } };
         if !fx && !ed.vfx && !lamp { t.push((Tab::Mat, "Material")); }
@@ -98,7 +98,7 @@ impl Panels {
 
     /// The list of everything in the scene.
     pub fn explorer(&mut self, ui: &mut Ui, ed: &mut Editor) {
-        ui.horizontal(|ui| {glyph_title(ui,ph::FOLDER_OPEN,"Explorer");}); ui.separator();
+        ui.horizontal(|ui| {glyph_title(ui,ph::FOLDER_OPEN,"Explorer"); ui.with_layout(Layout::right_to_left(Align::Center),|ui| {if btn(ui,"-").on_hover_text("Minimize Explorer").clicked(){self.explorer_hidden=true;}});}); ui.separator();
         ui.add(TextEdit::singleline(&mut self.filter).hint_text("Search parts").desired_width(f32::INFINITY).margin(vec2(8.0, 4.0)));
         ui.add_space(4.0);
         ScrollArea::vertical().id_salt("explorer list").auto_shrink([false, false]).show(ui, |ui| self.outliner(ui, ed));

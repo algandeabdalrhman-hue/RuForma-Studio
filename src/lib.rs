@@ -1,5 +1,5 @@
 #![allow(clippy::too_many_arguments, float_literal_f32_fallback)]
-mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
+mod visitors; mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
 mod ribbon; mod update; mod about; mod sfx; mod skin; mod drive; mod motor; mod rig; mod clips; mod tex; mod forge; mod craft; mod media; mod video; #[rustfmt::skip] mod aac_tables; mod sculpt; #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] mod soft; mod sound; mod theme; mod timeline; mod vfx; mod viewport;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile;
@@ -48,7 +48,7 @@ impl Settings {
 #[derive(PartialEq, Clone, Copy)]
 enum Stage { Loading, Menu, Editor }
 #[derive(Clone, PartialEq)]
-enum After { Menu, Quit, New(Start), Open(PathBuf) }
+enum After { Menu, Quit, Open(PathBuf) }
 
 /// A picture an AI asked for: taken once the camera has settled.
 struct Shot { id: String, at: f64, asked: bool }
@@ -68,6 +68,8 @@ struct App {
     rd: Option<Arc<Mutex<render::Renderer>>>,
     ed: Editor,
     view: viewport::View,
+    cards: screens::Starters,
+    fullscreen: bool,
     panels: panels::Panels,
     side: bool,
     set: Settings,
@@ -143,7 +145,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -215,7 +217,7 @@ impl App {
     /// The phone's back button. False if there is nothing left to go back from.
     #[cfg(any(target_os = "android", target_os = "ios"))]
     fn back(&mut self) -> bool {
-        if std::mem::take(&mut self.music_open) { return true; }
+        if std::mem::take(&mut self.music_open) || std::mem::take(&mut self.fullscreen) { return true; }
         if self.stage != Stage::Editor { return false; }
         if self.ask.is_some() { self.ask = None; }
         else if self.export.is_some() || self.search.is_some() || self.link_open || self.keys || self.ed.modal.is_some() { return true; }
@@ -296,9 +298,10 @@ impl App {
         line(if s.artist.is_empty() { "Unknown artist" } else { &s.artist }, font(12.5), DIM, r.top() + 30.0);
         ctx.request_repaint();
     }
-    fn go(&mut self, s: Stage, now: f64) { self.view.stop_pad(); self.stage = s; self.t0 = now; }
+    fn go(&mut self, s: Stage, now: f64) { self.view.stop_pad(); self.fullscreen=false; self.sheet=None; self.cards.clear(); self.view.guests.reset_view(); self.stage = s; self.t0 = now; }
     fn start(&mut self, s: Start, now: f64) {
         self.ed = Editor::new(starter(s));
+        self.ed.scene.sky.plain = self.cards.plain;
         self.ed.now = now;
         self.go(Stage::Editor, now);
         if s == Start::Vfx { self.ed.enter_vfx(); }
@@ -335,7 +338,7 @@ impl App {
         if self.ed.dirty && self.stage == Stage::Editor { self.ask = Some(a); } else { self.after(a, ctx, now); }
     }
     fn after(&mut self, a: After, ctx: &Context, now: f64) {
-        match a { After::Menu => { self.ed.dirty = false; self.go(Stage::Menu, now) } After::New(s) => self.start(s, now), After::Open(p) => self.open(&p, now), After::Quit => { self.quit_ok = true; ctx.send_viewport_cmd(ViewportCommand::Close); } }
+        match a { After::Menu => { self.ed.dirty = false; self.go(Stage::Menu, now) } After::Open(p) => self.open(&p, now), After::Quit => { self.quit_ok = true; ctx.send_viewport_cmd(ViewportCommand::Close); } }
     }
     fn run(&mut self, c: C, ctx: &Context, now: f64) {
         // Picked from the full list while in another mode: go where it works first.
@@ -348,7 +351,7 @@ impl App {
         if self.ed.anim && c == C::Delete && !self.time.sel.is_empty() { return self.time.delete(&mut self.ed); }
         if cmds::run(&mut self.ed, c, self.view.mouse) { return; }
         match c {
-            C::New => self.leave(After::New(Start::Empty), ctx, now),
+            C::New => self.leave(After::Menu, ctx, now),
             C::Open => files::pick(Pick::Open),
             C::Save => { self.save(false); } C::SaveAs => { self.save(true); }
             C::Import => files::pick(Pick::Import),
@@ -429,25 +432,39 @@ impl App {
 
         let phone = is_phone(ctx);
         let side = is_side(ctx);
+        if !typing && ctx.input(|i| i.key_pressed(Key::F11)) { self.fullscreen ^= true; }
+        if self.fullscreen && ctx.input(|i|i.key_pressed(Key::Escape)) {self.fullscreen=false;}
+        if self.fullscreen {self.sheet=None;}
+        let full=self.fullscreen;
         self.view.no_stick = phone && if side { typing } else { self.sheet.is_some() };
         self.view.touch = MOBILE || phone || ctx.input(|i| i.any_touches());
         let small = ctx.screen_rect().width() < 900.0;
         // A phone on its side gets the computer's layout; upright keeps its bottom bars.
-        if !(side && typing) { self.ribbon(ctx, &mut act); }
-        if phone && (!side || ctx.screen_rect().width() < 820.0) { self.phone_bars(ctx, &mut act); } else if !phone { self.status(ctx); }
+        if !full && !(side && typing) { self.ribbon(ctx, &mut act); }
+        if !full { if phone && (!side || ctx.screen_rect().width() < 820.0) { self.phone_bars(ctx, &mut act); } else if !phone { self.status(ctx); } }
         self.ed.tick_anim(ctx.input(|i| i.stable_dt).min(0.1) * 2f32.powi(self.time.rate));
         if !(self.ed.anim && self.ed.play) && !std::mem::take(&mut self.ed.going).is_empty() { self.sound.hush(); }
-        if self.ed.anim && (!phone || side || self.sheet.is_none()) && !(side && typing) { self.time.show(ctx, &mut self.ed, phone); }
-        if self.ed.vfx && (!phone || self.sheet.is_none()) && !(side && typing) { self.clock(ctx, phone); }
+        if !full && self.ed.anim && (!phone || side || self.sheet.is_none()) && !(side && typing) { self.time.show(ctx, &mut self.ed, phone); }
+        if !full && self.ed.vfx && (!phone || self.sheet.is_none()) && !(side && typing) { self.clock(ctx, phone); }
         let edge = |m: Margin| egui::Frame::new().fill(PANEL).inner_margin(m);
         let wide = !phone || side;
-        let docks = self.side && wide && (!phone || ctx.screen_rect().width() >= 820.0) && (phone || !small);
-        if docks {
+        let docks = !full && self.side && wide && (!phone || ctx.screen_rect().width() >= 820.0) && (phone || !small);
+        if docks && self.panels.explorer_hidden {
+            SidePanel::right("restore explorer").exact_width(39.).resizable(false).frame(edge(Margin::same(2))).show(ctx,|ui|{
+                if icon(ui,ph::FOLDER_OPEN,false,34.,"Restore Explorer").clicked(){self.panels.explorer_hidden=false;}
+            });
+        } else if docks {
             SidePanel::right("explorer").exact_width(if phone { 150.0 } else { 230.0 }).resizable(false).frame(edge(Margin::same(8))).show(ctx, |ui| self.panels.explorer(ui, &mut self.ed));
         }
         self.panels.split = true;
-        SidePanel::left("side").default_width(if phone { 230.0 } else { 300.0 }).width_range(if phone { 210.0..=260.0 } else { 268.0..=460.0 }).frame(edge(Margin::same(if phone { 8 } else { 12 }))).show_animated(ctx, docks, |ui| { if let Some(c) = self.panels.show(ui, &mut self.ed, false) { act = Some(c); } });
-        if wide && (!phone || ctx.screen_rect().width() >= 820.0) && !typing {
+        if docks && self.panels.props_hidden {
+            SidePanel::left("restore props").exact_width(39.).resizable(false).frame(edge(Margin::same(2))).show(ctx,|ui|{
+                if icon(ui,ph::SLIDERS_HORIZONTAL,false,34.,"Restore Properties").clicked(){self.panels.props_hidden=false;}
+            });
+        } else if docks {
+        SidePanel::left("side").default_width(if phone { 230.0 } else { 300.0 }).width_range(if phone { 210.0..=260.0 } else { 268.0..=460.0 }).frame(edge(Margin::same(if phone { 8 } else { 12 }))).show(ctx, |ui| { if let Some(c) = self.panels.show(ui, &mut self.ed, false) { act = Some(c); } });
+        }
+        if !full && wide && (!phone || ctx.screen_rect().width() >= 820.0) && !typing {
             SidePanel::left("viewport tools").exact_width(48.0).resizable(false)
                 .frame(edge(Margin::symmetric(4,6))).show(ctx, |ui| {
                     if let Some(c)=self.view.rail(ui,&mut self.ed,false,true){act=Some(c);}
@@ -457,7 +474,16 @@ impl App {
             let r = ui.available_rect_before_wrap();
             self.view_rect = r;
             let free = !typing && self.search.is_none();
+            let connected=self.set.link_on && self.link.as_ref().is_some_and(|l|l.state()==link::State::On);
+            self.view.guests.retain(connected,&self.set.link_ok,now);
+            self.view.guests.hidden=self.shot.is_some();
             if let Some(c) = self.view.show(ui, &mut self.ed, &self.rd, free) { act = Some(c); }
+            if full {
+                Area::new(Id::new("leave full")).order(Order::Foreground).fixed_pos(r.left_top()+vec2(14.,12.)).show(ctx,|ui|{
+                    if btn(ui,"Exit fullscreen").clicked() {self.fullscreen=false;}
+                });
+                return;
+            }
             self.chrome(ctx, r, now);
             if self.sheet.is_none() || !phone { self.panels.last_op(ctx, &mut self.ed, r); }
         });
@@ -581,8 +607,8 @@ impl App {
         if let Some(s) = self.sheet {
             let k = ease(since(ctx, Id::new("sheet")) / 0.2).max(0.05);
             let mut body = |ui: &mut Ui| match s {
-                Sheet::Explorer => { self.panels.explorer(ui, &mut self.ed); }
-                Sheet::Props => { ui.add_space(8.0); if let Some(c) = self.panels.show(ui, &mut self.ed, true) { *act = Some(c); } }
+                Sheet::Explorer => { self.panels.explorer_hidden=false; self.panels.explorer(ui, &mut self.ed); if self.panels.explorer_hidden {self.sheet=None;self.panels.explorer_hidden=false;} }
+                Sheet::Props => { if btn(ui,"-  Minimize Properties").clicked() {self.sheet=None;} ui.add_space(4.0); if let Some(c) = self.panels.show(ui, &mut self.ed, true) { *act = Some(c); } }
                 Sheet::Menu(m) => {
                     let l: &[&'static str] = match (m, self.ed.mode) { (ALL, _) => &[ALL], ("File" | "Edit", _) => &["File", "Edit"], ("View" | "Select", _) => &["View", "Select"], ("Add" | "Effects", _) => &["Add", "Effects"], (_, Mode::Edit) => &["Mesh", "Vertex & Edge", "Face & UV"], _ => &["Object", "Modifiers"] };
                     ui.add_space(8.0);
@@ -834,6 +860,7 @@ impl App {
             if !self.set.link_ok.contains(&q.from) && !self.knocks.iter().any(|k| k.0 == q.from) { self.knocks.truncate(4); self.knocks.push((q.from.clone(), now)); self.sound.play(Fx::Open, now); }
             self.away.asked = Some(std::time::SystemTime::now());
             if q.tool != "connect" { self.held.push_back(q); }
+            else if self.set.link_ok.contains(&q.from) { self.view.guests.visit(&q.from,now,vec![]); }
         }
         // Nothing an AI asks for runs before the user says yes to it.
         for q in std::mem::take(&mut self.held) {
@@ -852,7 +879,12 @@ impl App {
                 continue;
             }
             let had = self.ed.have();
-            let r = if self.ed.modal.is_some() { Err("The user is in the middle of a move. Try again in a moment.".into()) } else { agent::run(&mut self.ed, &q.tool, &q.args) };
+            let mut route=vec![];
+            let r = if self.ed.modal.is_some() { Err("The user is in the middle of a move. Try again in a moment.".into()) } else if q.tool=="screenshot" && q.args["view"].as_str().is_some_and(|v|v!="current") {
+                let args=serde_json::json!({"views":[q.args["view"]],"time":q.args["time"]});
+                agent::run_tracked(&mut self.ed,"look_around",&args,&mut route)
+            } else { agent::run_tracked(&mut self.ed,&q.tool,&q.args,&mut route) };
+            if r.is_ok() {self.view.guests.visit(&q.from,now,route);}
             match r {
                 Ok(out @ (agent::Out::Text(_) | agent::Out::Pic(..))) => {
                     let (s, i) = match out { agent::Out::Pic(s, i) => (s, Some(i)), agent::Out::Text(s) => (s, None), _ => unreachable!() };
@@ -914,7 +946,7 @@ impl App {
         let Some(yes) = yes else { return };
         self.knocks.remove(0);
         if let Some(n) = self.knocks.first_mut() { n.1 = now; }
-        if yes { self.ed.say(format!("{who} connected")); self.set.link_ok.push(who); self.set.save(); }
+        if yes { self.view.guests.visit(&who,now,vec![]); self.ed.say(format!("{who} connected")); self.set.link_ok.push(who); self.set.save(); }
         else {
             for q in std::mem::take(&mut self.held) { if q.from == who { self.reply(&q.id, false, NO.into(), None); } else { self.held.push_back(q); } }
             self.refused = (who, now);
@@ -1003,7 +1035,7 @@ impl App {
             ui.separator();
             ui.add(Label::new("Copy the link into your AI’s MCP settings. Ask it to connect, then approve the request here. Keep your link private.").wrap());
             ui.collapsing("AI modeling workflow",|ui| {
-                let brief = "Use get_scene first. Build in small batches with the available RuForma tools, Z up. Keep each part in world space. Use names like Vehicle/Body/Door for Roblox grouping. Budget under 20,000 source triangles total, check modifiers, materials, and placement with get_scene and screenshots. Ask before replacing existing work.";
+                let brief = "Use get_scene first. Fly your named cube with look_around using from and at in Z-up coordinates. Build in small batches with the available RuForma tools, Z up. Keep each part in world space. Use names like Vehicle/Body/Door for Roblox grouping. Budget under 20,000 source triangles total, check modifiers, materials, and placement with get_scene and screenshots. Ask before replacing existing work.";
                 ui.add(Label::new(brief).wrap());
                 if btn(ui,"Copy modeling instructions").clicked() {ctx.copy_text(brief.to_owned());}
             });
@@ -1061,7 +1093,7 @@ impl App {
             }
             Stage::Menu => {
                 let mut a = None;
-                full.show(ctx, |ui| a = screens::menu(ui, self.logo.id(), t, &self.set.recent));
+                full.show(ctx, |ui| a = screens::menu(ui, self.logo.id(), t, &self.set.recent, &mut self.cards, &self.rd));
                 match a {
                     Some(MenuAct::New(s)) => self.start(s, now),
                     Some(MenuAct::Open) => self.run(C::Open, ctx, now),
@@ -1086,7 +1118,7 @@ impl App {
         if self.stage != Stage::Loading { self.knock(ctx, now); }
         if self.stage != Stage::Loading { self.about_window(ctx); update::window(ctx); }
         if self.stage!=Stage::Loading {
-            presence::draw(ctx,if self.stage==Stage::Editor {Some(self.view_rect)} else {None});
+            if !self.fullscreen { presence::draw(ctx,if self.stage==Stage::Editor {Some(self.view_rect)} else {None}); }
             #[cfg(target_os="android")]
             update::startup(ctx);
         }
