@@ -3,7 +3,7 @@ use crate::theme::*;
 use egui::*;
 use std::sync::Mutex;
 
-const LATEST: &str = "https://api.github.com/repos/imnotnathan99-dev/RuForma-Studio/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/imnotnathan99-dev/RuForma-Studio/releases?per_page=50";
 
 #[derive(Clone)]
 enum State { Closed, Checking, Latest, New(String, String), Failed(String) }
@@ -19,11 +19,26 @@ fn ask() -> Result<State, String> {
         Err(_) => return Err("Couldn't reach GitHub. Check the internet connection".into()),
     };
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let tag = v["tag_name"].as_str().ok_or("GitHub sent no version")?;
-    if numbers(tag) <= numbers(env!("CARGO_PKG_VERSION")) { return Ok(State::Latest); }
-    let apk = if cfg!(target_os = "android") { v["assets"].as_array().and_then(|l| l.iter().find(|a| a["name"].as_str().is_some_and(|n| n == "RuForma-Studio.apk"))).and_then(|a| a["browser_download_url"].as_str()) } else { None };
-    let url = if cfg!(target_os = "android") { apk.ok_or("The Android APK is not published yet")? } else { v["html_url"].as_str().ok_or("The release has no download")? };
-    Ok(State::New(tag.to_string(), url.to_string()))
+    parallel_release(&v)
+}
+
+fn parallel_release(v:&serde_json::Value)->Result<State,String>{
+    let mut best=numbers(env!("CARGO_PKG_VERSION"));
+    let mut result=State::Latest;
+    for release in v.as_array().ok_or("Invalid release list")? {
+        if release["draft"] == true { continue; }
+        let Some(tag)=release["tag_name"].as_str() else {continue};
+        let Some(ver)=tag.strip_prefix("parallel-v") else {continue};
+        if ver.split('.').count()!=3 || ver.split('.').any(|n|n.is_empty() || !n.bytes().all(|b|b.is_ascii_digit()) || n.parse::<u32>().is_err()){continue;}
+        let version=numbers(ver);
+        if version<=best {continue;}
+        let url=format!("https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/{tag}/RuForma-Studio-Parallel.apk");
+        if release["assets"].as_array().is_some_and(|a|a.iter().any(|file|file["browser_download_url"].as_str()==Some(url.as_str()) && file["state"]=="uploaded")){
+            result=State::New(tag.to_string(),url);
+            best=version;
+        }
+    }
+    Ok(result)
 }
 
 // Separate from the optional manual-check popup, so closing a popup never
@@ -31,23 +46,8 @@ fn ask() -> Result<State, String> {
 #[cfg(target_os="android")]
 static GATE:Mutex<State>=Mutex::new(State::Closed);
 
-#[cfg(any(test,target_os="android"))]
-fn redirect_version(location:&str)->Option<State>{
-    let tag=location.strip_prefix("https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/")?;
-    let v=tag.strip_prefix('v')?;
-    if v.split('.').count()!=3 || v.split('.').any(|n|n.parse::<u32>().is_err()){return None;}
-    Some(if numbers(v)>numbers(env!("CARGO_PKG_VERSION")){
-        State::New(tag.into(),format!("https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/{tag}/RuForma-Studio.apk"))
-    }else{State::Latest})
-}
-
 #[cfg(target_os="android")]
 fn required_check()->State{
-    // The public release redirect avoids sharing a GitHub API quota on mobile NAT.
-    let a=ureq::AgentBuilder::new().redirects(0).timeout(std::time::Duration::from_secs(8)).user_agent("RuFormaStudio").build();
-    if let Ok(r)=a.get("https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest").call(){
-        if let Some(s)=r.header("Location").and_then(redirect_version){return s;}
-    }
     ask().unwrap_or_else(State::Failed)
 }
 
@@ -85,17 +85,20 @@ pub(crate) fn gate(ctx:&Context,loading:bool)->bool{
             }
             _=>{ui.spinner();ui.label("Checking for updates…");return;}
         }
-        ui.hyperlink_to("Open releases in browser","https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest");
+        ui.hyperlink_to("Open releases in browser","https://github.com/imnotnathan99-dev/RuForma-Studio/releases");
     });
     true
 }
 
 #[test]
 fn studio_update_versions(){
-    let url="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/";
-    assert!(matches!(redirect_version(&format!("{url}v0.0.9")),Some(State::Latest)));
-    assert!(matches!(redirect_version(&format!("{url}v999.0.1")),Some(State::New(_,u)) if u.ends_with("/v999.0.1/RuForma-Studio.apk")));
-    assert!(redirect_version(&format!("{url}v1.2.3/other")).is_none());
+    let mut v=serde_json::json!([
+        {"tag_name":"v999.0.2","assets":[{"state":"uploaded","browser_download_url":"https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v999.0.2/RuForma-Studio.apk"}]},
+        {"tag_name":"parallel-v999.0.1","assets":[]}
+    ]);
+    assert!(matches!(parallel_release(&v),Ok(State::Latest)));
+    v[1]["assets"]=serde_json::json!([{"state":"uploaded","browser_download_url":"https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/parallel-v999.0.1/RuForma-Studio-Parallel.apk"}]);
+    assert!(matches!(parallel_release(&v),Ok(State::New(_,u)) if u.ends_with("/RuForma-Studio-Parallel.apk")));
 }
 
 pub(crate) fn check(ctx: &Context) {
