@@ -12,10 +12,10 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
-      - run: rustup update stable --no-self-update && rustup target add aarch64-linux-android x86_64-linux-android
+      - run: rustup update stable --no-self-update && rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
       - uses: actions/cache@v4
         with: { path: "~/.cargo/registry\ntarget/*/release", key: "${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}" }
       - name: Build
@@ -26,12 +26,21 @@ jobs:
           sdkmanager=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
           ls "$ANDROID_HOME/platforms/android-35" "$ANDROID_HOME/build-tools/35.0.0" >/dev/null 2>&1 || (yes || true) | $sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null
           export ANDROID_JAR=$ANDROID_HOME/platforms/android-35/android.jar BUILD_TOOLS=$ANDROID_HOME/build-tools/35.0.0 NDK=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}
-          ABIS=arm64-v8a android/build.sh && cp target/real.apk target/phone.apk
-          ABIS=x86_64 android/build.sh
-          mkdir -p target/out && cp target/phone.apk target/out/RuForma-Studio.apk
+          ABIS="arm64-v8a armeabi-v7a" bash android/build.sh
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -t target/real.apk "lib/$abi/libreal.so"
+          done
+          mkdir -p target/out && cp target/real.apk target/out/RuForma-Studio.apk
       - uses: actions/upload-artifact@v4
         with: { name: RuForma-Android, path: target/out/RuForma-Studio.apk }
+      - name: Build emulator APK
+        id: emulator
+        continue-on-error: true
+        run: |
+          export ANDROID_JAR=$ANDROID_HOME/platforms/android-35/android.jar BUILD_TOOLS=$ANDROID_HOME/build-tools/35.0.0 NDK=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}
+          ABIS=x86_64 bash android/build.sh
       - name: Try it on an emulator
+        if: steps.emulator.outcome == 'success'
         continue-on-error: true
         env: { ANDROID_AVD_HOME: /home/runner/avd }
         run: |
@@ -67,7 +76,7 @@ jobs:
       - run: rustup update stable --no-self-update && rustup target add aarch64-apple-ios x86_64-apple-ios
       - uses: actions/cache@v4
         with: { path: "~/.cargo/registry\ntarget/*/release", key: "${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}" }
-      - run: ios/build.sh
+      - run: bash ios/build.sh
       - run: mkdir -p target/out && cp target/real.ipa target/out/RuForma-Studio.ipa
       - uses: actions/upload-artifact@v4
         with: { name: RuForma-iOS, path: target/out/RuForma-Studio.ipa }
@@ -80,7 +89,7 @@ jobs:
       - run: rustup update stable --no-self-update && rustup target add aarch64-apple-ios x86_64-apple-ios
       - uses: actions/cache@v4
         with: { path: "~/.cargo/registry\ntarget/*/release", key: "${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}" }
-      - run: ios/build.sh sim
+      - run: bash ios/build.sh sim
       - name: Try it on a simulator
         run: |
           mkdir -p target/try
@@ -145,7 +154,7 @@ jobs:
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); echo "tag=v$v" >> "$GITHUB_OUTPUT"
           if gh release view "v$v" >/dev/null 2>&1; then echo "Version $v is already out."; exit 0; fi
           mv out/real.exe out/RuForma-Studio.exe; ls -la out
-          gh release create "v$v" out/RuForma-Studio.apk out/RuForma-Studio.exe --target "$GITHUB_SHA" --title "RuForma Studio $v" --notes "Downloads for Android, iPhone and iPad, and Windows. See https://real-mcp.dev for how to install each one."
+          gh release create "v$v" out/RuForma-Studio.apk out/RuForma-Studio.exe --target "$GITHUB_SHA" --title "RuForma Studio $v" --notes "Android 8+ (ARM64 and ARMv7 in one APK) and Windows x64. The iOS 14+ IPA is attached separately after its build succeeds and requires Apple signing."
   release-ios:
     needs: [release, ios]
     runs-on: ubuntu-latest
