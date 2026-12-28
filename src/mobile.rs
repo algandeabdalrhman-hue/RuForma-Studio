@@ -52,6 +52,10 @@ fn touch(phase: i32, id: u64, x: f32, y: f32) {
     with(|a| {
         let physical = pos2(x, y) / a.scale;
         let phase = [TouchPhase::Start, TouchPhase::Move, TouchPhase::End, TouchPhase::Cancel][phase.clamp(0, 3) as usize];
+        if a.app.stage == crate::Stage::Editor && a.app.view.pad_event(id, phase, physical) {
+            a.ctx.request_repaint();
+            return;
+        }
         if phase == TouchPhase::Start && a.finger.is_none() {
             let r = a.app.view_rect;
             // Leave joystick and axis widget direct, and offset scene interactions only.
@@ -85,7 +89,7 @@ fn key(k: i32) {
     })
 }
 fn picked(kind: &str, p: PathBuf) { files::chosen(match kind { "open" => Pick::Open, "image" => Pick::Image, "song" => Pick::Song, "reference" => Pick::Reference, _ => Pick::Import }, p); }
-fn pause() { with(|a| a.app.pause()) }
+fn pause() { with(|a| { a.app.view.stop_pad(); a.app.pause(); }) }
 /// Called a few times a second while off the screen. False when the shell may let the app sleep.
 fn work() -> bool {
     // A mistake while building must not take the open project down with it. The hook above has already noted it.

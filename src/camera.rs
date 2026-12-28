@@ -73,6 +73,11 @@ impl Camera {
         self.dist = (self.dist * f).clamp(0.02, 20000.0);
     }
     /// Joystick movement: x = strafe, y = forward, z = up, over the ground plane.
+    pub fn fly_touch(&mut self, v: Vec3, dt: f32) {
+        self.goal = None;
+        let direction = self.right() * v.x + self.forward() * v.y + Vec3::Z * v.z;
+        self.target += direction * dt * self.dist.clamp(2.0, 32.0) * 1.35;
+    }
     pub fn fly(&mut self, v: Vec3, dt: f32) {
         if v == Vec3::ZERO { return; }
         self.goal = None;

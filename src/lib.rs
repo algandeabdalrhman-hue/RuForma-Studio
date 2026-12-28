@@ -136,7 +136,7 @@ fn is_phone(ctx: &Context) -> bool { let s = ctx.screen_rect().size(); known() |
 /// A phone on its side. The height is less still while the keyboard is up.
 fn is_side(ctx: &Context) -> bool { let s = ctx.screen_rect().size(); if known() { return s.x > s.y; } s.y < 480.0 && s.x < 980.0 && s.x > s.y && s.x > 480.0 }
 #[derive(Clone, Copy, PartialEq)]
-enum Sheet { Menu(&'static str), Props }
+enum Sheet { Menu(&'static str), Props, Explorer }
 /// Every command there is, by group.
 const ALL: &str = "All tools";
 const GROUPS: [&str; 10] = ["Add", "Effects", "Object", "Modifiers", "Mesh", "Vertex & Edge", "Face & UV", "Select", "View", "File"];
@@ -315,7 +315,7 @@ impl App {
         line(if s.artist.is_empty() { "Unknown artist" } else { &s.artist }, font(12.5), DIM, r.top() + 30.0);
         ctx.request_repaint();
     }
-    fn go(&mut self, s: Stage, now: f64) { self.stage = s; self.t0 = now; }
+    fn go(&mut self, s: Stage, now: f64) { self.view.stop_pad(); self.stage = s; self.t0 = now; }
     fn start(&mut self, s: Start, now: f64) {
         self.ed = Editor::new(starter(s));
         self.ed.now = now;
@@ -450,7 +450,7 @@ impl App {
         let phone = is_phone(ctx);
         let side = is_side(ctx);
         self.view.no_stick = phone && if side { typing } else { self.sheet.is_some() };
-        self.view.touch = phone || ctx.input(|i| i.any_touches());
+        self.view.touch = MOBILE || phone || ctx.input(|i| i.any_touches());
         let small = ctx.screen_rect().width() < 900.0;
         // A phone on its side gets the computer's layout; upright keeps its bottom bars.
         if !(side && typing) { self.ribbon(ctx, &mut act); }
@@ -464,10 +464,10 @@ impl App {
         if wide && self.ed.mode != Mode::Object { SidePanel::left("rail").exact_width(70.0).resizable(false).frame(edge(Margin { left: 5, right: 5, top: 8, bottom: 8 })).show(ctx, |ui| if let Some(c) = self.view.rail(ui, &mut self.ed, false, false) { act = Some(c); }); }
         let docks = self.side && wide && (!phone || ctx.screen_rect().width() >= 820.0) && (phone || !small);
         if docks {
-            SidePanel::left("explorer").exact_width(if phone { 150.0 } else { 230.0 }).resizable(false).frame(edge(Margin::same(8))).show(ctx, |ui| self.panels.explorer(ui, &mut self.ed));
+            SidePanel::right("explorer").exact_width(if phone { 150.0 } else { 230.0 }).resizable(false).frame(edge(Margin::same(8))).show(ctx, |ui| self.panels.explorer(ui, &mut self.ed));
         }
         self.panels.split = true;
-        SidePanel::right("side").default_width(if phone { 230.0 } else { 300.0 }).width_range(if phone { 210.0..=260.0 } else { 268.0..=460.0 }).frame(edge(Margin::same(if phone { 8 } else { 12 }))).show_animated(ctx, docks, |ui| { if let Some(c) = self.panels.show(ui, &mut self.ed, false) { act = Some(c); } });
+        SidePanel::left("side").default_width(if phone { 230.0 } else { 300.0 }).width_range(if phone { 210.0..=260.0 } else { 268.0..=460.0 }).frame(edge(Margin::same(if phone { 8 } else { 12 }))).show_animated(ctx, docks, |ui| { if let Some(c) = self.panels.show(ui, &mut self.ed, false) { act = Some(c); } });
         CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ctx, |ui| {
             let r = ui.available_rect_before_wrap();
             self.view_rect = r;
@@ -475,7 +475,7 @@ impl App {
             if let Some(c) = self.view.show(ui, &mut self.ed, &self.rd, free) { act = Some(c); }
             self.chrome(ctx, r, now);
             let p = ui.painter().with_clip_rect(r);
-            if !self.set.hide_fps { self.fps.draw(&p, if phone { r.min + vec2(14.0, 12.0) } else { r.right_bottom() - vec2(74.0, 28.0) }); }
+            if !self.set.hide_fps { self.fps.draw(&p, r.right_bottom() - vec2(78.0, 30.0)); }
             if !phone { for (k, at, al) in [(0, r.left_top() + vec2(12.0, 12.0), Align2::LEFT_TOP), (1, r.right_top() + vec2(-12.0, 12.0), Align2::RIGHT_TOP)] {
                 if k == 0 && self.ed.mode == Mode::Sculpt { continue; }
                 Area::new(Id::new(("viewbar", k))).order(Order::Middle).pivot(al).fixed_pos(at).show(ctx, |ui| egui::Frame::new().fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(6).inner_margin(3).show(ui, |ui| self.viewbar(ui, k == 1, &mut act)));
@@ -576,7 +576,7 @@ impl App {
         let (vfx, tools) = (self.ed.vfx, match self.ed.mode { Mode::Edit => "Mesh", _ => "Object" });
         let mut nav = |ui: &mut Ui| {
             let r = ui.max_rect();
-            let l = [(ph::PLUS, "Add", Sheet::Menu(if vfx { "Effects" } else { "Add" })), (ph::WRENCH, "Tools", Sheet::Menu(tools)), (ph::SLIDERS_HORIZONTAL, "Properties", Sheet::Props), (ph::EYE, "View", Sheet::Menu("View")), (ph::FOLDER_OPEN, "File", Sheet::Menu("File")), (ph::SQUARES_FOUR, "All", Sheet::Menu(ALL))];
+            let l = [(ph::PLUS, "Add", Sheet::Menu(if vfx { "Effects" } else { "Add" })), (ph::WRENCH, "Tools", Sheet::Menu(tools)), (ph::SLIDERS_HORIZONTAL, "Props", Sheet::Props), (ph::FOLDER_OPEN, "Explorer", Sheet::Explorer), (ph::EYE, "View", Sheet::Menu("View")), (ph::FOLDER_OPEN, "File", Sheet::Menu("File")), (ph::SQUARES_FOUR, "All", Sheet::Menu(ALL))];
             let k = l.len() as f32;
             let z = if side { vec2(r.width(), r.height() / k) } else { vec2(r.width() / k, r.height()) };
             for (i, (g, n, s)) in l.into_iter().enumerate() {
@@ -602,6 +602,7 @@ impl App {
         if let Some(s) = self.sheet {
             let k = ease(since(ctx, Id::new("sheet")) / 0.2).max(0.05);
             let mut body = |ui: &mut Ui| match s {
+                Sheet::Explorer => { self.panels.explorer(ui, &mut self.ed); }
                 Sheet::Props => { ui.add_space(8.0); if let Some(c) = self.panels.show(ui, &mut self.ed, true) { *act = Some(c); } }
                 Sheet::Menu(m) => {
                     let l: &[&'static str] = match (m, self.ed.mode) { (ALL, _) => &[ALL], ("File" | "Edit", _) => &["File", "Edit"], ("View" | "Select", _) => &["View", "Select"], ("Add" | "Effects", _) => &["Add", "Effects"], (_, Mode::Edit) => &["Mesh", "Vertex & Edge", "Face & UV"], _ => &["Object", "Modifiers"] };
@@ -611,7 +612,7 @@ impl App {
                 }
             };
             let full = ctx.screen_rect().size();
-            if side { SidePanel::right("sheet side").exact_width((full.x * 0.42).clamp(260.0, 360.0)).resizable(false).frame(bar(12)).show(ctx, |ui| body(ui)); }
+            if side { (if s == Sheet::Props { SidePanel::left("props side") } else { SidePanel::right("sheet side") }).exact_width((full.x * 0.42).clamp(260.0, 360.0)).resizable(false).frame(bar(12)).show(ctx, |ui| body(ui)); }
             else { TopBottomPanel::bottom("sheet").exact_height(full.y * 0.42 * k).frame(bar(12)).show(ctx, |ui| body(ui)); }
             if act.is_some() && !matches!(s, Sheet::Props | Sheet::Menu("View" | ALL)) { self.sheet = None; }
         }

@@ -135,7 +135,7 @@ pub const PLATE: f32 = 1024.0;
 const PLATE_V: &str = "uniform mat4 vp; out vec3 wp; void main(){ vec2 q=vec2((gl_VertexID&1)==0?-1.:1.,(gl_VertexID&2)==0?-1.:1.); wp=vec3(q*SIZE,0.); gl_Position=vp*vec4(wp,1.); }";
 const PLATE_F: &str = "in vec3 wp; uniform vec3 eye, low; uniform float fog; out vec4 o;
 void main(){ vec2 p=wp.xy/2.; vec2 w=max(fwidth(p),vec2(1e-4)); vec2 i=2.*(abs(fract((p-.5*w)*.5)-.5)-abs(fract((p+.5*w)*.5)-.5))/w; float k=.5-.5*i.x*i.y;
-  vec3 n=vec3(0.,0.,1.); vec2 line=abs(fract(p-.5)-.5)/w; float seam=1.-smoothstep(.55,1.35,min(line.x,line.y)); float grain=fract(sin(dot(floor(wp.xy*48.),vec2(12.9898,78.233)))*43758.5453); grain=mix(grain,.5,smoothstep(.015,.08,max(w.x,w.y))); vec3 albedo=mix(vec3(.19,.20,.22),vec3(.30,.31,.33),k)*(1.-seam*.16)*( .97+.06*grain); vec3 c=albedo*(amb(n)+sunc*max(sund.z,0.)*shade(wp,n)+lamps(wp,n));
+  vec3 n=vec3(0.,0.,1.); vec2 line=abs(fract(p-.5)-.5)/w; float seam=1.-smoothstep(.55,1.35,min(line.x,line.y)); float footprint=max(w.x,w.y); seam*=1.-smoothstep(.08,.45,footprint); k=mix(k,.5,smoothstep(.15,.85,footprint)); vec3 albedo=mix(vec3(.22,.235,.26),vec3(.275,.29,.315),k)*(1.-seam*.18); vec3 c=albedo*(amb(n)+sunc*max(sund.z,0.)*shade(wp,n)+lamps(wp,n));
   float d=length(wp-eye)/fog; c=mix(c,low,1.-exp(-d*d)); o=vec4(film(c),1.); }";
 const LIT_V: &str = "layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 uv; layout(location=3) in float mk;
 uniform mat4 vp, model; uniform mat3 nm; out vec3 wp, wn; out vec2 vuv; out float vmk;
@@ -185,10 +185,10 @@ const COL_F: &str = "in vec4 vc; uniform bool pt; out vec4 o; void main(){ float
 const GRID_V: &str = "uniform mat4 ivp; out vec3 a,b; vec3 u(vec2 q,float z){ vec4 r=ivp*vec4(q,z,1.); return r.xyz/r.w; }
 void main(){ vec2 q=vec2(gl_VertexID==1?3.:-1., gl_VertexID==2?3.:-1.); a=u(q,-1.); b=u(q,1.); gl_Position=vec4(q,0.,1.); }";
 const GRID_F: &str = "in vec3 a,b; uniform mat4 vp; uniform float cell; uniform vec3 tgt; uniform float dist; uniform bool day; out vec4 o;
-float ln(vec2 p,float s,float w){ vec2 q=p/s; vec2 d=fwidth(q); vec2 g=abs(fract(q-.5)-.5)/d; vec2 k=1.-min(g/w,1.); k*=1.-smoothstep(.25,.7,d); return max(k.x,k.y); }
-void main(){ float t=-a.z/(b.z-a.z); if(t<0.||t>1.) discard; vec3 p=a+t*(b-a); vec4 c=vp*vec4(p,1.); gl_FragDepth=clamp(c.z/c.w*.5+.5+1e-6,0.,1.);
+float ln(vec2 p,float s,float w){ vec2 q=p/s; vec2 d=max(fwidth(q),vec2(1e-6)); vec2 g=abs(fract(q-.5)-.5)/d; vec2 k=1.-min(g/w,1.); k*=1.-smoothstep(.25,.7,d); return max(k.x,k.y); }
+void main(){ if(abs(b.z-a.z)<1e-6) discard; float t=-a.z/(b.z-a.z); if(t<0.||t>1.) discard; vec3 p=a+t*(b-a); vec4 c=vp*vec4(p,1.); gl_FragDepth=clamp(c.z/c.w*.5+.5-1e-7,0.,1.);
   float f=1.-smoothstep(dist*2.,dist*9.,length(p.xy-tgt.xy)); float v=max(ln(p.xy,cell,1.1)*.13, ln(p.xy,cell*10.,1.3)*.30);
-  vec3 col=vec3(day?.06:.75); if(day) v*=.8; vec2 d=fwidth(p.xy); float ax=1.-min(abs(p.y)/d.y/1.4,1.), ay=1.-min(abs(p.x)/d.x/1.4,1.);
+  vec3 col=vec3(day?.06:.75); if(day) v*=.8; vec2 d=max(fwidth(p.xy),vec2(1e-6)); float ax=1.-min(abs(p.y)/d.y/1.4,1.), ay=1.-min(abs(p.x)/d.x/1.4,1.);
   if(ax>0.){ col=mix(col,vec3(.93,.27,.32),ax); v=max(v,ax*.8); } if(ay>0.){ col=mix(col,vec3(.46,.78,.25),ay); v=max(v,ay*.8); }
   v*=f; if(v<.004) discard; o=vec4(col*v,v); }";
 const FX_V: &str = "layout(location=0) in vec3 p; layout(location=1) in vec2 q; layout(location=2) in vec4 c; layout(location=3) in vec3 k; uniform mat4 vp; out vec2 uv; out vec4 vc; flat out vec3 vk; void main(){ gl_Position=vp*vec4(p,1.); uv=q; vc=c; vk=k; }";

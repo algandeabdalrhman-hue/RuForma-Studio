@@ -105,65 +105,89 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
         if q.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand); }
         q
     };
-    // Down the side on a wide screen, along the bottom on a narrow one.
-    let bar = if narrow { Rect::from_min_max(pos2(r.left(), r.bottom() - 62.0), r.max) } else { Rect::from_min_size(r.min, vec2(if low { 142.0 } else { 205.0 }, r.height())) };
-    p.rect_filled(bar, 0.0, Color32::from_rgb(12, 12, 14));
-    if !narrow {
-        logo(&p, tex, Rect::from_min_size(bar.min + vec2(10.0, 8.0), Vec2::splat(44.0)), 1.0, 0.0, Color32::WHITE);
-        p.text(bar.min + vec2(60.0, 30.0), Align2::LEFT_CENTER, "RuForma Studio", bold(if low { 10.0 } else { 15.0 }), TEXT);
+    let pad = if narrow { 12.0 } else { 24.0 };
+    let width = (r.width() - 2.0 * pad).min(1050.0);
+    let x = r.center().x - width * 0.5;
+    let top = r.top() + 30.0;
+    let red = Color32::from_rgb(255, 87, 65);
+    let header = Rect::from_min_size(r.min, vec2(r.width(), 60.0));
+    p.rect_filled(header, 0.0, Color32::from_rgb(15,15,18));
+    logo(&p, tex, Rect::from_center_size(pos2(x+20.0,top),Vec2::splat(40.0)),1.0,0.0,TEXT);
+    let labels = width > 690.0;
+    if width > 405.0 {
+        p.text(pos2(x+48.0,top),Align2::LEFT_CENTER,"RuForma Studio",bold(if labels {18.0} else {14.0}),TEXT);
     }
-    let rows = [(ph::SQUARES_FOUR, "Designs", None), (ph::FOLDER_OPEN, "Open", Some(MenuAct::Open)), (ph::DOWNLOAD_SIMPLE, "Import", Some(MenuAct::Import)), (ph::PLUGS_CONNECTED, "AI", Some(MenuAct::Link)), (ph::INFO, "Terms", Some(MenuAct::About)), (ph::ARROWS_CLOCKWISE, "Update", Some(MenuAct::Update)), (ph::POWER, "Quit", Some(MenuAct::Quit))];
-    let n = if crate::files::MOBILE { 6 } else { 7 };
-    for (i, (g, s, a)) in rows.into_iter().take(n).enumerate() {
-        let here = a.is_none();
-        let rc = if narrow { Rect::from_min_size(pos2(bar.left() + i as f32 * bar.width() / n as f32, bar.top()), vec2(bar.width() / n as f32, bar.height())) } else { Rect::from_min_size(bar.min + vec2(8.0, 58.0 + i as f32 * if low { 30.0 } else { 44.0 }), vec2(bar.width() - 16.0, if low { 29.0 } else { 40.0 })) };
-        let q = button(ui, rc, s);
-        q.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, s));
-        if here || q.hovered() { p.rect_filled(rc.shrink(2.0), 8.0, HOVER); }
-        let c = if q.hovered() { Color32::WHITE } else { [Color32::from_rgb(100,180,255), Color32::from_rgb(245,185,65), Color32::from_rgb(90,220,155), Color32::from_rgb(190,135,255), Color32::from_rgb(120,190,240), Color32::from_rgb(100,220,210), Color32::from_rgb(240,110,110)][i] };
-        if narrow {
-            glyph(&p, rc.center() - vec2(0.0, 9.0), g, 21.0, c);
-            p.text(rc.center() + vec2(0.0, 15.0), Align2::CENTER_CENTER, s, font(11.5), c);
-        } else {
-            glyph(&p, rc.left_center() + vec2(18.0, 0.0), g, 19.0, c);
-            p.text(rc.left_center() + vec2(40.0, 0.0), Align2::LEFT_CENTER, s, font(14.5), c);
+    let actions = [(ph::FOLDER_OPEN,"Open",MenuAct::Open),(ph::DOWNLOAD_SIMPLE,"Import",MenuAct::Import),(ph::PLUGS_CONNECTED,"AI",MenuAct::Link),(ph::INFO,"Terms",MenuAct::About),(ph::ARROWS_CLOCKWISE,"Update",MenuAct::Update),(ph::POWER,"Quit",MenuAct::Quit)];
+    let n = if crate::files::MOBILE {5} else {6};
+    let stride = if labels { ((width-225.0)/n as f32).min(96.0) } else { ((width-48.0)/n as f32).min(42.0) };
+    for (i,(icon,title,action)) in actions.into_iter().take(n).enumerate() {
+        let b = Rect::from_min_size(pos2(x+width-stride*(n-i) as f32,top-20.0),vec2(stride-3.0,40.0));
+        let q = button(ui,b,title).on_hover_text(title);
+        if q.hovered() || i==0 { p.rect_filled(b,7.0,if i==0 {Color32::from_rgb(145,35,32)} else {HOVER}); }
+        glyph(&p, if labels { b.left_center()+vec2(16.0,0.0) } else {b.center()},icon,19.0,TEXT);
+        if labels { p.text(b.left_center()+vec2(31.0,0.0),Align2::LEFT_CENTER,title,font(12.0),TEXT); }
+        if q.clicked() { out=Some(action); }
+    }
+    let bottom = r.bottom()-if low {56.0} else {72.0};
+    let columns = width > 680.0 && !recent.is_empty();
+    let body_w = if columns { width*0.62 } else { width.min(740.0) };
+    let left = if columns {x} else {r.center().x-body_w*0.5};
+    let h = (bottom-header.bottom()).max(60.0);
+    let y = header.bottom()+((h-290.0)*0.35).max(0.0)+if low {36.0} else {52.0};
+    p.text(pos2(left,y-21.0),Align2::LEFT_CENTER,"New project",bold(if low {16.0} else {21.0}),TEXT);
+    let cw = (body_w-12.0)*0.5;
+    let reserve = if !columns && !recent.is_empty() && h>200.0 {72.0} else {0.0};
+    let ch = (bottom-y-12.0-reserve).clamp(52.0,220.0);
+    for (i,(st,title,caption)) in [(Start::Empty,"Empty scene","Build from scratch"),(Start::Dummy,"Dummy scene","Start with a character")].into_iter().enumerate() {
+        let b = Rect::from_min_size(pos2(left+i as f32*(cw+12.0),y),vec2(cw,ch));
+        let q = button(ui,b,title);
+        let accent = if i==0 {red} else {Color32::from_rgb(174,147,255)};
+        p.rect_filled(b,12.0,if q.hovered() {HOVER} else if i==0 {Color32::from_rgb(38,23,25)} else {Color32::from_rgb(28,25,42)});
+        p.rect_stroke(b,12.0,Stroke::new(1.0,if q.hovered() {accent} else {LINE}),StrokeKind::Inside);
+        let clip = p.with_clip_rect(b.shrink(2.0));
+        if ch>75.0 { art(&clip,st,b.center()-vec2(0.0,18.0),((ch-52.0)*0.24).min(cw*0.16),t*0.35,enter(i as f32),0.0); }
+        let sub = ch>112.0 && cw>165.0;
+        let row = b.left_bottom()+vec2(12.0,if sub {-37.0} else {-21.0});
+        clip.text(row,Align2::LEFT_CENTER,title,bold(if cw<180.0 {12.0} else {16.0}),TEXT);
+        if sub {clip.text(row+vec2(0.0,19.0),Align2::LEFT_CENTER,caption,font(11.5),DIM);}
+        if cw>170.0 {glyph(&clip,pos2(b.right()-21.0,row.y),ph::PLUS,19.0,accent);}
+        if q.clicked() { out=Some(MenuAct::New(st)); }
+    }
+    let rx = if columns {left+body_w+24.0} else {left};
+    let ry = if columns {y} else {y+ch+40.0};
+    if !recent.is_empty() && ry+32.0<=bottom {
+        p.text(pos2(rx,ry-20.0),Align2::LEFT_CENTER,"Recent",bold(16.0),TEXT);
+        for (i,f) in recent.iter().take(5).enumerate() {
+            let b=Rect::from_min_size(pos2(rx,ry+i as f32*38.0),vec2(if columns {x+width-rx} else {body_w},32.0));
+            if b.bottom()>bottom {break;}
+            let q=button(ui,b,f);
+            p.rect_filled(b,6.0,if q.hovered(){HOVER}else{PANEL});
+            let name=std::path::Path::new(f).file_stem().and_then(|s|s.to_str()).unwrap_or(f);
+            p.with_clip_rect(b).text(b.left_center()+vec2(10.0,0.0),Align2::LEFT_CENTER,name,font(13.0),TEXT);
+            if q.clicked(){out=Some(MenuAct::Recent(f.clone()));}
         }
-        if q.clicked() { out = a; }
     }
-
-    let x = if narrow { r.left() + 18.0 } else { bar.right() + 28.0 };
-    let room = (r.right() - x - 18.0).min(900.0);
-    let mut y = r.top() + if low { 30.0 } else { 46.0 };
-    p.text(pos2(x, y), Align2::LEFT_CENTER, "Project hub", wide(if low { 20.0 } else { 30.0 }), fade(Color32::WHITE, enter(1.0)));
-    y += if low { 28.0 } else { 40.0 };
-    let cw = ((room - 14.0) / 2.0).min(320.0);
-    let ch = if low { (r.height() - if narrow { 150.0 } else { 95.0 }).clamp(64.0, 135.0) } else { 200.0 };
-    for (i, (st, name, about)) in [(Start::Empty, "Empty scene", "Build from scratch"), (Start::Dummy, "Dummy scene", "Start with a character")].into_iter().enumerate() {
-        let e = enter(2.0 + i as f32);
-        let b = Rect::from_min_size(pos2(x + i as f32 * (cw + 14.0), y), vec2(cw, ch));
-        let q = button(ui, b, name);
-        q.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
-        p.rect_filled(b, 10.0, fade(Color32::from_rgb(19, 24, 32), e));
-        p.rect_stroke(b, 10.0, Stroke::new(1.0, fade(if q.hovered() { Color32::WHITE } else { LINE }, e)), StrokeKind::Inside);
-        art(&p, st, b.center() - vec2(0.0, 15.0), if low { 20.0 } else { 40.0 }, t * 0.35, e, 0.0);
-        p.text(b.left_bottom() + vec2(12.0, -34.0), Align2::LEFT_CENTER, name, bold(if narrow { 12.5 } else { 15.0 }), fade(TEXT, e));
-        p.with_clip_rect(b).text(b.left_bottom() + vec2(12.0, -15.0), Align2::LEFT_CENTER, about, font(if narrow { 10.0 } else { 12.0 }), fade(DIM, e));
-        if q.clicked() { out = Some(MenuAct::New(st)); }
-    }
-    y += ch + 24.0;
-    if !recent.is_empty() && y + 50.0 < r.bottom() - if narrow { 62.0 } else { 0.0 } {
-        p.text(pos2(x, y), Align2::LEFT_CENTER, "Recent", bold(14.0), TEXT);
-        y += 16.0;
-        for (i, f) in recent.iter().take(5).enumerate() {
-            let rc = Rect::from_min_size(pos2(x, y), vec2(room.min(574.0), 32.0));
-            if rc.bottom() > r.bottom() - if narrow { 66.0 } else { 8.0 } { break; }
-            let q = button(ui, rc, f);
-            if q.hovered() { p.rect_filled(rc, 8.0, HOVER); }
-            let name = std::path::Path::new(f).file_stem().and_then(|s| s.to_str()).unwrap_or(f);
-            p.with_clip_rect(rc).text(rc.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, name, font(14.0), fade(TEXT, enter(4.0 + i as f32)));
-            if q.clicked() { out = Some(MenuAct::Recent(f.clone())); }
-            y += 34.0;
-        }
+    p.rect_filled(Rect::from_min_max(pos2(r.left(),bottom),r.max),0.0,Color32::from_rgb(15,15,18));
+    let apps: [(&str,&str,&[u8]);2] = [
+        ("Roblox Studio","https://github.com/imnotnathan99-dev/IMO-Studio",include_bytes!("../assets/studio.webp")),
+        ("IMO","https://discord.gg/RjJZKQFVKd",include_bytes!("../assets/imo.webp"))
+    ];
+    let span=width.min(336.0);
+    for (i,(title,url,bytes)) in apps.into_iter().enumerate() {
+        let id=Id::new(("app-logo",title));
+        let texture=ui.ctx().data(|d|d.get_temp::<TextureHandle>(id)).unwrap_or_else(|| {
+            let im=image::load_from_memory(bytes).unwrap().thumbnail(128,128).to_rgba8();
+            let h=ui.ctx().load_texture(title,ColorImage::from_rgba_unmultiplied([im.width() as usize,im.height() as usize],&im),TextureOptions::LINEAR);
+            ui.ctx().data_mut(|d|d.insert_temp(id,h.clone()));
+            h
+        });
+        let b=Rect::from_min_size(pos2(r.center().x-span*0.5+span*0.60*i as f32,bottom+5.0),vec2(span*(if i==0 {0.6} else {0.4})-4.0,r.bottom()-bottom-10.0));
+        let q=button(ui,b,title).on_hover_text(url);
+        if q.hovered(){p.rect_filled(b,9.0,HOVER);}
+        let icon=Rect::from_center_size(b.left_center()+vec2(26.0,0.0),Vec2::splat(if low {36.0} else {44.0}));
+        p.image(texture.id(),icon,Rect::from_min_max(Pos2::ZERO,pos2(1.0,1.0)),Color32::WHITE);
+        p.with_clip_rect(b).text(b.left_center()+vec2(54.0,0.0),Align2::LEFT_CENTER,title,font(if width<320.0 {11.0} else {14.0}),TEXT);
+        if q.clicked(){ui.ctx().open_url(OpenUrl {url:url.to_owned(),new_tab:true});}
     }
     ui.ctx().request_repaint();
     out

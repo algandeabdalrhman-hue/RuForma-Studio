@@ -15,6 +15,8 @@ pub struct View {
     pub size: V2,
     drag: Drag,
     stick: V2,
+    pad: Option<(Pos2, f32)>,
+    thumb: Option<u64>,
     lift: f32,
     vel: V3,
     a: V2,
@@ -29,6 +31,29 @@ pub struct View {
 enum Drag { #[default] None, Orbit, Pan, Look, Box, Line, Measure, Sculpt }
 
 impl View {
+    pub fn stop_pad(&mut self) {
+        self.thumb = None;
+        self.stick = V2::ZERO;
+        self.vel = V3::ZERO;
+    }
+
+    // Keep the movement thumb out of egui's primary pointer and pinch recognizer.
+    #[cfg(any(target_os="android",target_os="ios"))]
+    pub fn pad_event(&mut self, id: u64, phase: TouchPhase, p: Pos2) -> bool {
+        let Some((center, radius)) = self.pad else { return false; };
+        if phase == TouchPhase::Start && self.thumb.is_none() && p.distance(center) <= radius + 6.0 {
+            self.thumb = Some(id);
+        }
+        if self.thumb != Some(id) { return false; }
+        if matches!(phase, TouchPhase::End | TouchPhase::Cancel) {
+            self.stop_pad();
+        } else {
+            let delta = p - center;
+            let strength = ((delta.length() - 4.0) / (radius * 0.68)).clamp(0.0, 1.0);
+            self.stick = V2::new(delta.x,delta.y).normalize_or_zero() * strength;
+        }
+        true
+    }
     pub fn show(&mut self, ui: &mut Ui, ed: &mut Editor, rd: &Option<Arc<Mutex<Renderer>>>, panel_keys: bool) -> Option<C> {
         let r = ui.available_rect_before_wrap();
         let id = Id::new("view3d");
@@ -39,6 +64,7 @@ impl View {
         let mut act = None;
         ui.painter().rect_filled(r, 0.0, BG);
 
+        if self.no_stick && self.pad.take().is_some() { self.stop_pad(); }
         self.input(ui, ed, &resp, r, dt, panel_keys);
         if ed.cam.tick(dt) { ui.ctx().request_repaint(); }
 
@@ -167,8 +193,10 @@ impl View {
             ui.ctx().request_repaint();
             want = V3::ZERO;
         }
-        self.vel = self.vel.lerp(want.clamp_length_max(1.5), 1.0 - (-dt * 8.0).exp());
-        if self.vel.length() > 0.004 { ed.cam.fly(self.vel, dt); ui.ctx().request_repaint(); } else { self.vel = V3::ZERO; }
+        self.vel = self.vel.lerp(want.clamp_length_max(1.5), 1.0 - (-dt * if self.touch { 18.0 } else { 8.0 }).exp());
+        if self.vel.length() > 0.004 { if self.thumb.is_some() && !ed.cam.ortho {
+            ed.cam.fly_touch(self.vel, dt);
+        } else { ed.cam.fly(self.vel, dt); } ui.ctx().request_repaint(); } else { self.vel = V3::ZERO; }
 
         // The view widens with speed and draws back in on stopping.
         let wide = self.vel.length().min(1.0) * 0.10;
@@ -189,7 +217,7 @@ impl View {
             self.a = press;
             self.b = press;
             if self.drag == Drag::Sculpt {} else if b(PointerButton::Middle) { self.drag = if md.shift { Drag::Pan } else { Drag::Orbit } } else if b(PointerButton::Secondary) { self.drag = Drag::Look } else if md.alt { self.drag = if md.shift { Drag::Pan } else { Drag::Orbit } } else if let Some((k, c)) = self.gizmo(ed, press) { ed.begin(k, c, press, true); return; } else {
-                self.drag = match ed.tool { Tool::Box => Drag::Box, Tool::Knife => Drag::Line, Tool::Measure => Drag::Measure, _ if md.shift => Drag::Pan, _ => Drag::Orbit };
+                self.drag = match ed.tool { Tool::Box => Drag::Box, Tool::Knife => Drag::Line, Tool::Measure => Drag::Measure, _ if md.shift => Drag::Pan, _ if self.touch && !ed.cam.ortho => Drag::Look, _ => Drag::Orbit };
             }
         }
         if resp.dragged() {
@@ -373,8 +401,9 @@ impl View {
             let rad: f32 = if r.height() < 260.0 { 40.0 } else { 56.0 };
             let (q, s) = ui.allocate_exact_size(vec2(rad * 2.0 + 4.0, rad * 2.0 + 4.0), Sense::click_and_drag());
             let c = q.center();
-            let held = s.is_pointer_button_down_on() || s.dragged();
-            if held { if let Some(p) = s.interact_pointer_pos() { let d = (p - c) / (rad - 14.0); let d = if d.length() > 1.0 { d.normalized() } else { d }; self.stick = V2::new(d.x, d.y); } } else { self.stick *= (-dt * 18.0).exp(); if self.stick.length() < 0.01 { self.stick = V2::ZERO; } }
+            self.pad = Some((c, rad));
+            let held = self.thumb.is_some() || s.is_pointer_button_down_on() || s.dragged();
+            if self.thumb.is_none() && held { if let Some(p) = s.interact_pointer_pos() { let d = (p - c) / (rad - 14.0); let d = if d.length() > 1.0 { d.normalized() } else { d }; self.stick = V2::new(d.x, d.y); } } else if self.thumb.is_none() { self.stick *= (-dt * 18.0).exp(); if self.stick.length() < 0.01 { self.stick = V2::ZERO; } }
             if self.stick != V2::ZERO { ctx.request_repaint(); }
             let p = ui.painter();
             p.circle_stroke(c, rad, Stroke::new(2.0, Color32::from_white_alpha(210)));

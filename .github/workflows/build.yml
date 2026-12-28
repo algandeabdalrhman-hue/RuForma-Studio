@@ -46,18 +46,18 @@ jobs:
             name=RuForma-Studio.apk
           else
             echo "::warning::Release signing unavailable. Building separate test app."
-            name=RuForma-Studio-Test.apk
+            name=RuForma-Studio-1.0.14-Test.apk
             unset KEYSTORE_B64 KEYSTORE_PASS KEY_PASS
             out=$PWD/target/apk
-            sed 's/android:label="RuForma Studio"/android:label="RuForma Studio Test"/' android/AndroidManifest.xml > "$out/AndroidManifest.xml"
-            "$BUILD_TOOLS/aapt2" link -I "$ANDROID_HOME/platforms/android-35/android.jar" --manifest "$out/AndroidManifest.xml" --rename-manifest-package app.real.studio.preview -o "$out/test.apk" "$out/res.zip"
+            sed 's/android:label="RuForma Studio"/android:label="RuForma Studio Test 14"/' android/AndroidManifest.xml > "$out/AndroidManifest.xml"
+            "$BUILD_TOOLS/aapt2" link -I "$ANDROID_HOME/platforms/android-35/android.jar" --manifest "$out/AndroidManifest.xml" --rename-manifest-package app.real.studio.preview.v14 -o "$out/test.apk" "$out/res.zip"
             (cd "$out/stage" && zip -qr "$out/test.apk" classes.dex lib)
             "$BUILD_TOOLS/zipalign" -f -p 4 "$out/test.apk" "$out/test-aligned.apk"
             rm -f "$key"
-            keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias preview -dname "CN=RuForma Studio Test" -keyalg RSA -keysize 2048 -validity 3650
+            keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias preview -dname "CN=RuForma Studio Test 14" -keyalg RSA -keysize 2048 -validity 3650
             "$BUILD_TOOLS/apksigner" sign --ks "$key" --ks-pass pass:android --out target/real.apk "$out/test-aligned.apk"
             "$BUILD_TOOLS/aapt" dump badging target/real.apk > "$out/badging.txt"
-            grep -F "package: name='app.real.studio.preview'" "$out/badging.txt"
+            grep -F "package: name='app.real.studio.preview.v14'" "$out/badging.txt"
             grep -F "launchable-activity: name='app.real.studio.MainActivity'" "$out/badging.txt"
           fi
           "$BUILD_TOOLS/apksigner" verify --verbose target/real.apk
