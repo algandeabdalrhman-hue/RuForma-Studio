@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio.apk"><img src="docs/download-android.svg" width="220" alt="Android — ARM 32 + 64   /   APK"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio-Standalone.apk"><img src="docs/download-android.svg" width="220" alt="Android — ARM 32 + 64   /   APK"></a>
   <img src="docs/download-ios.svg" width="220" alt="iPhone &amp; iPad — In progress">
 </p>
 
@@ -17,7 +17,11 @@
   <a href="https://discord.gg/RjJZKQFVKd">Discord</a>
 </p>
 
-**Android** downloads the latest public APK. **Windows** v1.0.13 requires GitHub sign-in. Download the ZIP before March 28, 2027 and extract it to find the EXE. **iOS** is in progress.
+**Android** downloads the standalone APK. You can keep Real installed.
+
+**Updating RuForma from 1.0.27 or earlier?** Use the in-app updater or [download the original package](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio.apk) to keep your local projects. The standalone app has separate storage.
+
+**Windows** v1.0.13 requires GitHub sign-in. Download the ZIP before March 28, 2027 and extract it to find the EXE. **iOS** is in progress.
 
 # RuForma Studio
 
@@ -27,7 +31,7 @@ RuForma Studio lets you build 3D models on your phone or PC, animate them on a t
 
 ## Start a project on Android
 
-1. [Install the latest APK](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio.apk). The same APK supports 32-bit and 64-bit ARM Android devices. Connect to the internet at launch for the version check.
+1. [Install the standalone APK](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio-Standalone.apk). The same APK supports 32-bit and 64-bit ARM Android devices. Connect to the internet at launch for the version check.
 2. Choose **Empty scene** to start from scratch or **Dummy scene** to try character tools. Pick **Auto** if you're unsure which scripting language to use.
 3. Select a part in **Explorer** and edit it in **Properties**. Use **Texturix** for surfaces and **Animate** for motion.
 4. Save the project to keep editing it. Use **Download** to export a model. Choose **GLB** for detailed meshes or **RBXM** for Roblox Studio.
