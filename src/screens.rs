@@ -195,7 +195,7 @@ impl Starters {
     }
 }
 
-pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String], cards:&mut Starters, rd:&Option<std::sync::Arc<std::sync::Mutex<crate::render::Renderer>>>) -> Option<MenuAct> {
+pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut Starters, rd:&Option<std::sync::Arc<std::sync::Mutex<crate::render::Renderer>>>) -> Option<MenuAct> {
     let r = ui.max_rect();
     let p = ui.painter().clone();
     p.rect_filled(r, 0.0, BG);

@@ -87,7 +87,7 @@ pub fn export(s: &Scene, path: &Path, f: Fmt, op: &ExportOpts) -> Res<String> {
         Fmt::Fbx => std::fs::write(path, fbx(&it, op.scale)).map_err(es)?,
         Fmt::Luau => {}
         Fmt::Rbxm | Fmt::Rbxmx => {
-            let (dom, c) = rbx(&it, &fx, &lamps, op);
+            let (dom, c) = rbx(&it, &fx, &lamps, op)?;
             let mut b = vec![];
             let kids = dom.root().children().to_vec();
             if f == Fmt::Rbxm { rbx_binary::to_writer(&mut b, &dom, &kids).map_err(es)? } else { rbx_xml::to_writer_default(&mut b, &dom, &kids).map_err(es)? }
@@ -637,7 +637,7 @@ fn emitter(l: &crate::vfx::Layer, k: f32) -> rbx_dom_weak::InstanceBuilder {
         .with_property("ShapeStyle", Enum::from_u32((l.source == Source::Ring) as u32))
         .with_property("Attributes", a)
 }
-fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> (rbx_dom_weak::WeakDom, RbxCount) {
+fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> Res<(rbx_dom_weak::WeakDom, RbxCount)> {
     use rbx_dom_weak::{types::*, InstanceBuilder as B, WeakDom};
     let mut cnt = RbxCount { parts: 0, reduced: 0 };
     let k = op.scale;
@@ -787,7 +787,7 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> (rbx_
     let mut dom = WeakDom::new(B::new("DataModel"));
     let r = dom.root_ref();
     dom.insert(r, tree.finish(model));
-    (dom, cnt)
+    Ok((dom, cnt))
 }
 
 fn imp_rbx(b: &[u8], xml: bool) -> Res<Vec<Object>> {
@@ -998,7 +998,7 @@ mod t {
         // A torus has no native part: its wedges must sit on the surface.
         let mut s = Scene::default();
         s.objects.push(Object::new("T", build(Prim::Torus, &Prim::Torus.defaults())));
-        let (dom, c) = rbx(&items(&s, &ExportOpts { max_tris: 100000, ..Default::default() }), &[], &[], &ExportOpts { max_tris: 100000, ..Default::default() });
+        let (dom, c) = rbx(&items(&s, &ExportOpts { max_tris: 100000, ..Default::default() }), &[], &[], &ExportOpts { max_tris: 100000, ..Default::default() }).unwrap();
         let mut b = vec![];
         rbx_binary::to_writer(&mut b, &dom, dom.root().children()).unwrap();
         let r = imp_rbx(&b, false).unwrap();
