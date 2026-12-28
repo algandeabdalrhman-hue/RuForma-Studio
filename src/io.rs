@@ -700,7 +700,19 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> Res<(
     let mut texture:Option<(u64,image::RgbaImage)>=None;
     for i in it {
         let o = i.o;
-        let mt = o.mats.first().cloned().unwrap_or_default();
+        let mut mt = o.mats.first().cloned().unwrap_or_default();
+        // Uniform maps can tint a single native part without splitting it.
+        if let Some(t)=mt.tex.clone().filter(|_|o.prim.is_some() && o.mats.len()==1) {
+            if texture.as_ref().map(|v|v.0)!=Some(t.id){
+                texture=Some((t.id,image::load_from_memory(&t.bytes).map_err(es)?.into_rgba8()));
+            }
+            let im=&texture.as_ref().unwrap().1;
+            let pixel=im.get_pixel(0,0).0;
+            if im.pixels().all(|p|p.0==pixel) {
+                for (c,x) in mt.color.iter_mut().zip(pixel){*c*=x as f32/255.;}
+                mt.tex=None;
+            }
+        }
         let (lo, hi) = i.m.bounds();
         let c = o.mat().transform_point3((lo + hi) * 0.5) * k;
         let d = (hi - lo) * o.scale.abs() * k;
@@ -903,6 +915,7 @@ mod t {
         let mut png=std::io::Cursor::new(vec![]);
         image::RgbaImage::from_pixel(2,2,image::Rgba([190,20,25,255])).write_to(&mut png,image::ImageFormat::Png).unwrap();
         s.objects[0].mats=vec![Material{color:[1.;4],tex:Some(Arc::new(Tex{name:"Scales".into(),bytes:png.into_inner(),id:new_id()})),..Default::default()}];
+        s.objects[0].prim=None; // Exercise the custom surface path.
         let path=std::env::temp_dir().join(format!("tint-{}.rbxm",std::process::id()));
         export(&s,&path,Fmt::Rbxm,&Default::default()).unwrap();
         let parts=import(&path).unwrap();
