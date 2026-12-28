@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio.apk"><img src="docs/download-android.svg" width="220" alt="Android — ARM 32 + 64   /   APK"></a>
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/actions/runs/52221384658/artifacts/18019739370"><img src="docs/download-ios.svg" width="220" alt="iPhone &amp; iPad — v1.0.13   /   IPA in ZIP"></a>
+  <img src="docs/download-ios.svg" width="220" alt="iPhone &amp; iPad — In progress">
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
   <a href="https://discord.gg/RjJZKQFVKd">Discord</a>
 </p>
 
-**Android** downloads the latest public APK. **Windows and iOS** are older v1.0.13 builds. Sign in to GitHub to download the ZIP files from [GitHub Actions](https://github.com/imnotnathan99-dev/RuForma-Studio/actions/runs/52221384658) before March 28, 2027. Extract the ZIP to find the Windows EXE or iOS IPA.
+**Android** downloads the latest public APK. **Windows** v1.0.13 requires GitHub sign-in. Download the ZIP before March 28, 2027 and extract it to find the EXE. **iOS** is in progress.
 
 # RuForma Studio
 
