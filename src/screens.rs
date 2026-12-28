@@ -281,7 +281,7 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
             clip.text(row+vec2(0.,20.),Align2::LEFT_CENTER,caption,font(if body_w<365.{10.}else{12.}),DIM);
             if body_w>375. {glyph(&clip,b.right_center()-vec2(17.,0.),ph::PLUS,18.,accent);}
         }
-        if q.clicked() { self.choosing=Some(st); }
+        if q.clicked() { cards.choosing=Some(st); }
     }
     let rx = if columns {left+body_w+24.0} else {left};
     let ry = if columns {y} else {y+ch+40.0};
