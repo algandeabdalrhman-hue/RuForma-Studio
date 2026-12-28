@@ -1,8 +1,5 @@
 name: Publish signed Android updates
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/publish-android.yml']
   workflow_run:
     workflows: [Build]
     branches: [app-build-1.0.13]
@@ -16,7 +13,6 @@ concurrency:
 jobs:
   publish:
     if: >-
-      github.event_name == 'push' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -26,8 +22,8 @@ jobs:
     env:
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: ${{ github.event.workflow_run.id || '52286928828' }}
-      SOURCE: ${{ github.event.workflow_run.head_sha || '817d729f56754d425c233aa8761315e56ec75eba' }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      SOURCE: ${{ github.event.workflow_run.head_sha }}
     steps:
       - name: Verify signed APK and publish newer versions
         shell: bash
@@ -38,9 +34,6 @@ jobs:
           gh api "$api/actions/runs/$RUN_ID/artifacts" > artifacts.json
           id=$(jq -er '[.artifacts[] | select(.name=="RuForma-Studio.apk" and .expired==false)] | if length==1 then .[0].id else error("Expected one signed APK") end' artifacts.json)
           digest=$(jq -er --argjson id "$id" '.artifacts[] | select(.id==$id) | .digest | split(":")[1]' artifacts.json)
-          if [[ "$RUN_ID" == 52286928828 ]]; then
-            test "$digest" = bca4654b9fec0e2faa9ad866606bffa827ebcd47ff795176f7f765c25d90ba38
-          fi
           gh api "$api/actions/artifacts/$id/zip" > "$apk"
           echo "$digest  $apk" | sha256sum --check
           tools="$ANDROID_HOME/build-tools/35.0.0"
@@ -65,8 +58,19 @@ jobs:
             [[ "$previous" =~ ^[0-9]+$ ]]
           fi
           (( code > previous ))
-          notes="Signed Android APK for ARM64 and ARMv7. Update from inside RuForma Studio or install the APK below."
+          standalone=RuForma-Studio-Standalone.apk
+          sid=$(jq -er --arg name "$standalone" '[.artifacts[] | select(.name==$name and .expired==false)] | if length==1 then .[0].id else error("Expected one standalone APK") end' artifacts.json)
+          sha=$(jq -er --argjson id "$sid" '.artifacts[] | select(.id==$id) | .digest | split(":")[1]' artifacts.json)
+          gh api "$api/actions/artifacts/$sid/zip" > "$standalone"
+          echo "$sha  $standalone" | sha256sum --check
+          "$tools/apksigner" verify --print-certs "$standalone" > standalone-cert.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: c8b34cf1bca3fece41e98ec2012686a7f40698fe1f1342281e2c359492ac8d16' standalone-cert.txt
+          "$tools/aapt" dump badging "$standalone" > standalone-info
+          grep -F "package: name='app.ruforma.studio' versionCode='$code' versionName='$version'" standalone-info
+          grep -F "launchable-activity: name='app.real.studio.MainActivity'" standalone-info
+          for abi in arm64-v8a armeabi-v7a; do unzip -t "$standalone" "lib/$abi/libreal.so"; done
+          notes="New install or already have Real? Choose [RuForma-Studio-Standalone.apk](https://github.com/$GH_REPO/releases/download/$tag/$standalone). Updating RuForma from 1.0.27 or earlier? Use the in-app updater or RuForma-Studio.apk to keep your projects. Both APKs support ARM64 and ARMv7. The two installs have separate local storage."
           if [[ "$tag" == v1.0.16 ]]; then
             notes="$notes New in this version: black and red mobile workspace, compact viewport tools, brighter sky, grid-free desert and no FPS counter."
           fi
-          gh release create "$tag" "$apk" --target "$SOURCE" --title "RuForma Studio $version" --notes "$notes" --latest
+          gh release create "$tag" "$apk" "$standalone" --target "$SOURCE" --title "RuForma Studio $version" --notes "$notes" --latest
