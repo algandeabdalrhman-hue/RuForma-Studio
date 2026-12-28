@@ -23,9 +23,27 @@ struct Song { file: String, title: String, artist: String }
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
-struct Settings { voxel:bool, intro_seen: bool, songs: Vec<Song>, recent: Vec<String>, mute: bool, no_music: bool, link_host: String, link_key: String, link_on: bool, /** AIs the user approved for this link. */ link_ok: Vec<String>, /** Stop when the app leaves the screen. */ link_rest: bool }
+struct Settings { voxel:bool, intro_seen: bool, songs: Vec<Song>, recent: Vec<String>, mute: bool, no_music: bool, project_volume: Option<u8>, saved_worker:String, link_host: String, link_key: String, link_on: bool, /** AIs the user approved for this link. */ link_ok: Vec<String>, /** Stop when the app leaves the screen. */ link_rest: bool }
+#[test]
+fn studio_music_settings(){
+    let mut s:Settings=serde_json::from_str("{}").unwrap();
+    assert_eq!(s.music_level(Stage::Menu,true),100);
+    assert_eq!(s.music_level(Stage::Editor,true),25);
+    s.project_volume=Some(40);
+    let saved:Settings=serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    assert_eq!(saved.music_level(Stage::Editor,true),40);
+    assert_eq!(saved.music_level(Stage::Menu,false),0);
+    s.no_music=true;
+    assert_eq!(s.music_level(Stage::Menu,true),0);
+    assert_eq!(s.music_level(Stage::Editor,true),0);
+}
 impl Settings {
     fn file() -> Option<PathBuf> { files::settings() }
+    fn music_level(&self,stage:Stage,focused:bool)->u8 {
+        if !focused || self.no_music || self.mute {0}
+        else if stage==Stage::Editor {self.project_volume.unwrap_or(25).min(100)}
+        else {100}
+    }
     fn load() -> Self {
         let mut s: Self = Self::file().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         if s.link_host.contains("real-mcp.dev") { s.link_host.clear(); s.link_key.clear(); s.link_ok.clear(); s.link_on=false; }
@@ -248,7 +266,7 @@ impl App {
     }
     /// The app is leaving the screen and may never come back, so keep the work.
     #[cfg(any(target_os = "android", target_os = "ios", test))]
-    fn pause(&mut self) { self.sound.music(false); self.away.left = Some(std::time::SystemTime::now()); if self.ed.modal.is_some() { self.ed.confirm(); } if !self.stays() { /* The system freezes the app next. Hanging up lets the server hold requests until it is back. */ self.link = None; } if self.ed.dirty && self.stage == Stage::Editor && self.ed.modal.is_none() { self.save(false); } self.mark(); }
+    fn pause(&mut self) { self.sound.music(0); self.away.left = Some(std::time::SystemTime::now()); if self.ed.modal.is_some() { self.ed.confirm(); } if !self.stays() { /* The system freezes the app next. Hanging up lets the server hold requests until it is back. */ self.link = None; } if self.ed.dirty && self.stage == Stage::Editor && self.ed.modal.is_none() { self.save(false); } self.mark(); }
     /// The phone's back button. False if there is nothing left to go back from.
     #[cfg(any(target_os = "android", target_os = "ios"))]
     fn back(&mut self) -> bool {
@@ -278,15 +296,27 @@ impl App {
         if !self.music_open { return; }
         let mut open = true;
         let w = (ctx.screen_rect().width() - 40.0).min(400.0);
-        Window::new(RichText::new("Menu music").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(true).max_height((ctx.screen_rect().height()-62.).max(130.)).open(&mut open).show(ctx, |ui| {
+        Window::new(RichText::new("Settings").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(true).max_height((ctx.screen_rect().height()-62.).max(130.)).open(&mut open).show(ctx, |ui| {
             ui.set_width(w);
             ui.add_space(4.0);
+            if ui.button("MCP server · Built-in or Cloudflare").clicked() {
+                self.link_open=true;
+                self.music_open=false;
+            }
+            ui.separator();
+            ui.heading("Music");
             let mut on = !self.set.no_music;
-            if ui.checkbox(&mut on, "Play music on the main menu").changed() { self.set.no_music = !on; self.set.save(); }
+            if ui.checkbox(&mut on, "Play background music on loop").changed() { self.set.no_music = !on; self.set.save(); }
+            let mut volume=self.set.project_volume.unwrap_or(25).min(100);
+            ui.label("Project and Play volume relative to the menu");
+            if ui.add_enabled(on,Slider::new(&mut volume,0..=100).suffix("%")).changed(){
+                self.set.project_volume=Some(volume);self.set.save();
+            }
+            if self.set.mute {ui.label("Sound is muted.");if ui.button("Unmute sound").clicked(){self.set.mute=false;self.set.save();}}
             ui.add_space(6.0);
-            if self.set.songs.is_empty() { ui.add(Label::new(RichText::new("Playing Phoenix by Netrum & Halvorsen. Add songs or videos from this device to hear those instead.").color(DIM)).wrap()); }
+            if self.set.songs.is_empty() { ui.add(Label::new(RichText::new("Default track · Phoenix by Netrum & Halvorsen. Add songs or videos from this device to hear those instead.").color(DIM)).wrap()); }
             let (mut del, mut edit) = (None, false);
-            let playing = self.sound.playing().1.filter(|_| on && self.stage == Stage::Menu);
+            let playing = self.sound.playing().1.filter(|_| self.set.music_level(self.stage,true)>0);
             ScrollArea::vertical().max_height((ctx.screen_rect().height() - 330.0).max(120.0)).show(ui, |ui| for (i, s) in self.set.songs.iter_mut().enumerate() {
                 let (r, _) = ui.allocate_exact_size(vec2(w, 78.0), Sense::hover());
                 ui.painter().rect(r.shrink2(vec2(0.0, 3.0)), 5.0, BG, Stroke::new(1.0, if playing == Some(i) { DIM } else { LINE }), StrokeKind::Inside);
@@ -308,7 +338,7 @@ impl App {
             if let Some(i) = del { let s = self.set.songs.remove(i); self.send_songs(); if let Some(d) = files::songs() { let _ = std::fs::remove_file(d.join(s.file)); } edit = true; }
             if edit { self.set.save(); }
         });
-        self.music_open = open && !ctx.input(|i| i.key_pressed(Key::Escape));
+        self.music_open = self.music_open && open && !ctx.input(|i| i.key_pressed(Key::Escape));
         if !self.music_open { self.set.save(); }
     }
     /// "Now playing" slides in from the top like a phone notification whenever a song starts.
@@ -610,7 +640,7 @@ impl App {
         }); });
     }
     /// Is this toggle on?
-    fn live(&self, c: C) -> bool { match c { C::Sound => !self.set.mute, C::Music => !self.set.no_music, C::Panel => self.side, C::Refs => !self.media.hide_refs, C::Wire => self.ed.wire, C::Xray => self.ed.xray, C::Ortho => self.ed.cam.ortho, C::Vfx => self.ed.vfx, C::Anim => self.ed.anim, C::Base => self.ed.scene.sky.base, C::Shadows => self.ed.scene.sky.shadows, C::Lighting => self.sun_open, C::Snap => self.ed.snap, C::Prop => self.ed.prop_edit, C::ShadeW => self.ed.shading == render::Shading::Wire, C::ShadeS => self.ed.shading == render::Shading::Solid, C::ShadeM => self.ed.shading == render::Shading::Material, _ => false } }
+    fn live(&self, c: C) -> bool { match c { C::Sound => !self.set.mute, C::Music => self.music_open, C::Panel => self.side, C::Refs => !self.media.hide_refs, C::Wire => self.ed.wire, C::Xray => self.ed.xray, C::Ortho => self.ed.cam.ortho, C::Vfx => self.ed.vfx, C::Anim => self.ed.anim, C::Base => self.ed.scene.sky.base, C::Shadows => self.ed.scene.sky.shadows, C::Lighting => self.sun_open, C::Snap => self.ed.snap, C::Prop => self.ed.prop_edit, C::ShadeW => self.ed.shading == render::Shading::Wire, C::ShadeS => self.ed.shading == render::Shading::Solid, C::ShadeM => self.ed.shading == render::Shading::Material, _ => false } }
 
     /// Phone chrome: modes on top; tools, five big buttons and a pull-up sheet within thumb reach.
     fn phone_bars(&mut self, ctx: &Context, act: &mut Option<C>) {
@@ -1141,7 +1171,7 @@ impl App {
             let form = Id::new("worker setup");
             let active = self.set.link_host != link::HOST;
             let (mut custom,mut address) = ctx.data(|d|d.get_temp::<(bool,String)>(form))
-                .unwrap_or_else(||(active,if active {self.set.link_host.clone()} else {String::new()}));
+                .unwrap_or_else(||(active,if active {self.set.link_host.clone()} else {self.set.saved_worker.clone()}));
             ui.label(RichText::new("MCP SERVER").font(bold(12.)).color(RED));
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut custom,false,"Built-in");
@@ -1160,11 +1190,16 @@ impl App {
             if let Err(e) = &next { ui.label(RichText::new(e.as_str()).color(HOT)); }
             let pending = next.as_ref().ok() != Some(&self.set.link_host);
             if pending {
-                ui.add(Label::new("Switching creates a new private link and clears approvals.").wrap());
-                if ui.add_enabled_ui(next.is_ok(),|ui|primary(ui,"Switch server")).inner.clicked() {
+                ui.add(Label::new("Switching stops pending builds, clears approvals and creates a new private link. Copy it into your AI after switching.").wrap());
+                if ui.add_enabled_ui(next.is_ok(),|ui|primary(ui,"Switch and connect")).inner.clicked() {
                     if let Ok(host)=next {
-                        self.set.link_on=false;
+                        if host!=link::HOST {self.set.saved_worker=host.clone();}
+                        else if self.set.link_host!=link::HOST {self.set.saved_worker=self.set.link_host.clone();}
+                        self.set.link_on=true;
                         self.link=None;
+                        self.building=None;
+                        self.last_build.clear();
+                        self.refused=Default::default();
                         self.set.link_host=host;
                         self.set.link_key=link::new_key();
                         self.set.link_ok.clear();
@@ -1221,6 +1256,7 @@ impl App {
             ui.add_space(4.0);
         });
         self.link_open = open && !ctx.input(|i| i.key_pressed(Key::Escape));
+        if !self.link_open {ctx.data_mut(|d|d.remove::<(bool,String)>(Id::new("worker setup")));}
     }
 }
 
@@ -1238,13 +1274,13 @@ impl App {
         if self.t0 < 0.0 { self.t0 = now; }
         #[cfg(target_os="android")]
         if update::gate(ctx,self.stage==Stage::Loading){
-            self.sound.music(false);
+            self.sound.music(0);
             self.link=None;
             if self.ed.dirty && self.ed.modal.is_none() && self.stage==Stage::Editor {self.save(false);}
             return;
         }
         self.welcome();
-        self.sound.music(!self.set.mute && !self.set.no_music && self.stage!=Stage::Editor && ctx.input(|i|i.focused));
+        self.sound.music(self.set.music_level(self.stage,ctx.input(|i|i.focused)));
         let toasts = self.ed.toast.last().map(|t| t.2);
         let t = (now - self.t0) as f32;
         // The renderer compiles behind the loading screen, once its first frames are up.
@@ -1287,6 +1323,7 @@ impl App {
                     Some(MenuAct::Open) => self.run(C::Open, ctx, now),
                     Some(MenuAct::Import) => self.run(C::Import, ctx, now),
                     Some(MenuAct::Recent(p)) => self.open(Path::new(&p), now),
+                    Some(MenuAct::Settings) => self.music_open=true,
                     Some(MenuAct::Link) => self.link_open = true,
                     Some(MenuAct::About) => about::open(ctx),
                     Some(MenuAct::Update) => update::check(ctx),

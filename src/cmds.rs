@@ -152,6 +152,7 @@ pub fn table() -> &'static [Cmd] {
         add(C::Wire, "Show wires", ph::POLYGON, "View", ANY, None);
         add(C::Checker, "Checker texture", ph::CHECKERBOARD, "View", ANY, None);
         add(C::UvWin, "UV layout", ph::IMAGE, "View", ANY, None);
+        add(C::Music, "Settings", ph::GEAR_SIX, "View", ANY, None);
         add(C::Sound, "Interface sounds", ph::SPEAKER_HIGH, "View", ANY, None);
         add(C::Link, "Connect an AI", ph::PLUGS_CONNECTED, "View", ANY, None);
         add(C::Panel, "Side panel", ph::SIDEBAR_SIMPLE, "View", ANY, Some((n, K::N)));

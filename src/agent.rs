@@ -208,6 +208,7 @@ fn glance(ed: &mut Editor, args: &Value, t: String) -> R<Out> {
     let c = craft::check(ed, 1.5);
     let mut bad: Vec<String> = c["floating"].as_array().into_iter().flatten().take(8).map(|f| format!("{} floats{}", f["objects"].as_array().map(|o| o.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default(), if f["gap"].is_number() { format!(", {} from {}", f["gap"], f["nearest"].as_str().unwrap_or("")) } else { String::new() })).collect();
     bad.extend(c["problems"].as_array().into_iter().flatten().take(8).map(|p| format!("{} {}", p["object"].as_str().unwrap_or(""), p["problem"].as_str().unwrap_or(""))));
+    if c["complete"]==false {bad.insert(0,"Partial check. Connectivity is unverified. Run check_model before editing parts".to_owned());}
     let bad = if bad.is_empty() { "No floating parts or holes.".into() } else { format!("Check: {}.", bad.join("; ")) };
     Ok(Out::Pic(format!("{t}\n{bad}\nThe picture shows the whole scene now from the corner and the right."), jpeg_of(&craft::sheet(&l, 2), 1210)?))
 }

@@ -107,7 +107,7 @@ pub fn loading(ui: &mut Ui, _tex: TextureId, t: f32, done: f32, seen: bool) -> b
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum MenuAct { New(Start,crate::scene::Language), Open, Import, Recent(String), Link, About, Update, Quit }
+pub enum MenuAct { New(Start,crate::scene::Language), Open, Import, Recent(String), Settings, Link, About, Update, Quit }
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[allow(dead_code)]
 pub enum Start { Cube, Empty, Sculpt, Vfx, Dummy }
@@ -225,12 +225,12 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
     p.rect_filled(header, 0.0, Color32::from_rgb(18,18,20));
     p.line_segment([header.left_bottom(),header.right_bottom()],Stroke::new(2.,RED));
     logo(&p, tex, Rect::from_center_size(pos2(x+20.0,top),Vec2::splat(40.0)),1.0,0.0,TEXT);
-    let labels = width > 690.0;
-    if width > 405.0 {
+    let labels = width > if crate::files::MOBILE { 765.0 } else { 865.0 };
+    if width > 485.0 {
         p.text(pos2(x+48.0,top),Align2::LEFT_CENTER,"RuForma Studio",bold(if labels {17.0} else {14.0}),TEXT);
     }
-    let actions = [(ph::FOLDER_OPEN,"Open",MenuAct::Open),(ph::DOWNLOAD_SIMPLE,"Import",MenuAct::Import),(ph::PLUGS_CONNECTED,"AI",MenuAct::Link),(ph::INFO,"Terms",MenuAct::About),(ph::ARROWS_CLOCKWISE,"Update",MenuAct::Update),(ph::POWER,"Quit",MenuAct::Quit)];
-    let n = if crate::files::MOBILE {5} else {6};
+    let actions = [(ph::FOLDER_OPEN,"Open",MenuAct::Open),(ph::DOWNLOAD_SIMPLE,"Import",MenuAct::Import),(ph::PLUGS_CONNECTED,"AI",MenuAct::Link),(ph::GEAR_SIX,"Settings",MenuAct::Settings),(ph::INFO,"Terms",MenuAct::About),(ph::ARROWS_CLOCKWISE,"Update",MenuAct::Update),(ph::POWER,"Quit",MenuAct::Quit)];
+    let n = if crate::files::MOBILE {6} else {7};
     let stride = if labels { ((width-225.0)/n as f32).min(96.0) } else { ((width-48.0)/n as f32).min(42.0) };
     for (i,(icon,title,action)) in actions.into_iter().take(n).enumerate() {
         let b = Rect::from_min_size(pos2(x+width-stride*(n-i) as f32,top-20.0),vec2(stride-3.0,40.0));

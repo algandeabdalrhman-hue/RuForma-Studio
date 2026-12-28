@@ -392,9 +392,22 @@ fn write_output(dir:&std::path::Path,response:&R<Output>)->R<()>{
 
 #[cfg(target_os="android")]
 pub fn worker(folder:String)->bool{
-    std::thread::Builder::new().name("python".into()).stack_size(96<<20)
-        .spawn(move|| exchange(std::path::Path::new(&folder)))
-        .ok().and_then(|h|h.join().ok()).is_some_and(|r|r.is_ok())
+    // Android runs this in its own :python process. Capture only source
+    // locations here, never script contents or private error payloads.
+    let dir=std::path::PathBuf::from(folder);
+    let marker=dir.join("panic");
+    let previous=std::panic::take_hook();
+    std::panic::set_hook(Box::new(move|info|{
+        if let Some(loc)=info.location(){
+            let file=loc.file().rsplit('/').next().unwrap_or("unknown");
+            let _=std::fs::write(&marker,format!("{file} line {}",loc.line()));
+        }
+    }));
+    let result=std::thread::Builder::new().name("python".into()).stack_size(96<<20)
+        .spawn(move|| exchange(&dir))
+        .ok().and_then(|h|h.join().ok()).is_some_and(|r|r.is_ok());
+    std::panic::set_hook(previous);
+    result
 }
 
 #[cfg(target_os="android")]
@@ -410,7 +423,8 @@ fn remote(code:&str,scene:&Scene)->R<Output>{
         let clean=crate::mobile::python_job(&dir);
         if !dir.join("out").is_file() {
             let phase=std::fs::read_to_string(dir.join("phase")).unwrap_or_else(|_|"service startup".into());
-            let msg=format!("Python stopped during {phase}. Scene unchanged. Use build with small batches or a shorter script.");
+            let location=std::fs::read_to_string(dir.join("panic")).map(|l|format!(" ({l})")).unwrap_or_default();
+            let msg=format!("Python stopped during {phase}{location}. Scene unchanged. Use the native build tool instead of retrying Python.");
             crate::files::report(&msg);
             return Err(msg);
         }
@@ -434,8 +448,11 @@ fn interpret_inner(code:&str,scene:Scene,phase:&dyn Fn(&str),commit:impl FnOnce(
     let (stop, hears) = vm::signal::user_signal_channel();
     let (done, wait) = mpsc::channel::<()>();
     std::thread::spawn(move || if let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(Duration::from_secs(LONGEST)) { let _ = stop.send(Box::new(|vm| Err(vm.new_exception_msg(vm.ctx.exceptions.keyboard_interrupt.to_owned(), format!("it ran for more than {LONGEST} seconds").into())))); });
+    phase("interpreter startup / VM context");
     let b = vm::Interpreter::builder(Default::default());
+    phase("interpreter startup / native bindings");
     let m = _real::module_def(&b.ctx);
+    phase("interpreter startup / VM initialization");
     let py = b.add_native_module(m).init_hook(move |vm| vm.set_user_signal_channel(hears)).build();
     phase("module setup");
     let r = py.enter(|vm| {

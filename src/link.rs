@@ -23,7 +23,8 @@ pub fn new_key() -> String { let mut b = [0u8; 20]; getrandom::fill(&mut b).expe
 
 /// Accept a Worker origin, never an existing private MCP URL or token.
 pub fn worker(input: &str) -> Result<String,String> {
-    let raw=input.trim();
+    let input=input.trim().to_ascii_lowercase();
+    let raw=input.as_str();
     let host=raw.strip_prefix("https://").unwrap_or(raw).trim_end_matches('/').to_ascii_lowercase();
     if host.len()>253 || !host.contains('.') || host.split('.').any(|label| {
         label.is_empty() || label.len()>63 || label.starts_with('-') || label.ends_with('-')
@@ -125,6 +126,7 @@ mod t {
     #[test]
     fn addresses() {
         use super::base;
+        assert_eq!(super::worker("HTTPS://STUDIO.EXAMPLE.COM/").unwrap(),"studio.example.com");
         assert_eq!(super::worker("https://App.me.workers.dev/").unwrap(),"app.me.workers.dev");
         for bad in ["https://app.dev/mcp/secret","https://a@b.dev","http://x.dev","", "x..dev","127.0.0.1"] { assert!(super::worker(bad).is_err()); }
         assert_eq!(base(" https://Real-MCP.me.workers.dev/mcp/x ").unwrap(), "wss://real-mcp.me.workers.dev");
