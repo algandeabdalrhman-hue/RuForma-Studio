@@ -1,5 +1,5 @@
 #![allow(clippy::too_many_arguments, float_literal_f32_fallback)]
-mod visitors; mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
+mod blocks; mod scenes; mod visitors; mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
 mod ribbon; mod update; mod about; mod sfx; mod skin; mod drive; mod motor; mod rig; mod clips; mod tex; mod forge; mod craft; mod media; mod video; #[rustfmt::skip] mod aac_tables; mod sculpt; #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] mod soft; mod sound; mod theme; mod timeline; mod vfx; mod viewport;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile;
@@ -23,7 +23,7 @@ struct Song { file: String, title: String, artist: String }
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
-struct Settings { intro_seen: bool, songs: Vec<Song>, recent: Vec<String>, mute: bool, no_music: bool, link_host: String, link_key: String, link_on: bool, /** AIs the user approved for this link. */ link_ok: Vec<String>, /** Stop when the app leaves the screen. */ link_rest: bool }
+struct Settings { voxel:bool, intro_seen: bool, songs: Vec<Song>, recent: Vec<String>, mute: bool, no_music: bool, link_host: String, link_key: String, link_on: bool, /** AIs the user approved for this link. */ link_ok: Vec<String>, /** Stop when the app leaves the screen. */ link_rest: bool }
 impl Settings {
     fn file() -> Option<PathBuf> { files::settings() }
     fn load() -> Self {
@@ -63,7 +63,11 @@ const NO: &str = "The user turned this connection down in RuForma Studio. Don't 
 type BuildResult=Result<(Editor,String,Option<String>),String>;
 struct Building { id:String, from:String, revision:u64, python:bool, replace:bool, rx:Receiver<BuildResult> }
 
-fn model_job(mut copy:Editor,tool:&str,args:&serde_json::Value)->BuildResult {
+fn model_job(mut copy:Editor,tool:&str,args:&serde_json::Value,voxel:bool)->BuildResult {
+    let before=if voxel {copy.scene.objects.iter().map(|o|(o.id,(o.mesh.clone(),o.mods.clone()))).collect()} else {std::collections::HashMap::new()};
+    let mut input=args.clone();
+    if voxel && input.is_object(){input["look"]=false.into();}
+    let args=&input;
     let (t,i)=match agent::run(&mut copy,tool,args)? {
         agent::Out::Text(t)=>(t,None),
         agent::Out::Pic(t,i)=>(t,Some(i)),
@@ -75,11 +79,17 @@ fn model_job(mut copy:Editor,tool:&str,args:&serde_json::Value)->BuildResult {
         }
         _=>return Err("Unexpected build result".into())
     };
+    let t=if voxel && copy.dirty {
+        blocks::convert(&mut copy.scene,&before)?;
+        format!("{t} Voxel Engine 2.5 applied. Use look_around to inspect.")
+    }else{t};
     if copy.dirty {let _=copy.frame();}
     Ok((copy,t,i))
 }
 
 struct App {
+    scenes_open:bool,
+    download:Option<Receiver<Result<(PathBuf,String),String>>>,
     building:Option<Building>,
     stage: Stage,
     t0: f64,
@@ -165,7 +175,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -463,8 +473,10 @@ impl App {
         // A phone on its side gets the computer's layout; upright keeps its bottom bars.
         if !full && !(side && typing) { self.ribbon(ctx, &mut act); }
         if !full { if phone && (!side || ctx.screen_rect().width() < 820.0) { self.phone_bars(ctx, &mut act); } else if !phone { self.status(ctx); } }
+        let was_playing=self.ed.anim&&self.ed.play;
         self.ed.tick_anim(ctx.input(|i| i.stable_dt).min(0.1) * 2f32.powi(self.time.rate));
         if !(self.ed.anim && self.ed.play) && !std::mem::take(&mut self.ed.going).is_empty() { self.sound.hush(); }
+        if was_playing { scenes::sample(&mut self.ed.cam,&self.ed.scene.shots,self.ed.at); }
         if !full && self.ed.anim && (!phone || side || self.sheet.is_none()) && !(side && typing) { self.time.show(ctx, &mut self.ed, phone); }
         if !full && self.ed.vfx && (!phone || self.sheet.is_none()) && !(side && typing) { self.clock(ctx, phone); }
         let edge = |m: Margin| egui::Frame::new().fill(PANEL).inner_margin(m);
@@ -515,6 +527,7 @@ impl App {
 
         self.media.windows(ctx, &mut self.ed, self.view_rect, phone);
         self.sheets(ctx, now, &mut act);
+        if !full {scenes::panel(ctx,&mut self.ed,&mut self.scenes_open);}
         if let Some(c) = act {
             self.fx = Some(match c { C::Search | C::AddMenu | C::Export | C::Link | C::Keys => Fx::Open, C::Tab | C::Sculpt | C::ObjMode => Fx::Toggle, _ => Fx::Click });
             self.run(c, ctx, now);
@@ -853,7 +866,19 @@ impl App {
             if go {
                 let name = self.ed.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or("model".into());
                 if let Some(p) = files::target(&name, f.ext()) {
-                    match io::export(&self.ed.scene, &p, f, &io::ExportOpts { only: (only && any).then(|| self.ed.sel.clone()), scale: k, max_tris: tris as usize }) { Ok(s) => { files::written(&p); self.export = None; self.ed.say(format!("Exported {s}")); } Err(e) => self.ed.err(format!("Export failed. {e}")) }
+                    if self.download.is_none() {
+                        let scene=self.ed.scene.clone();
+                        let opts=io::ExportOpts{only:(only&&any).then(||self.ed.sel.clone()),scale:k,max_tris:tris as usize};
+                        let (tx,rx)=channel();
+                        let wake=ctx.clone();
+                        self.export=None;
+                        self.download=Some(rx);
+                        let _=std::thread::Builder::new().name("download".into()).stack_size(16<<20).spawn(move||{
+                            let result=io::export(&scene,&p,f,&opts).map(|s|(p,s));
+                            let _=tx.send(result);
+                            wake.request_repaint();
+                        });
+                    }
                 }
             }
         }
@@ -962,20 +987,21 @@ impl App {
                 self.reply(&q.id, false, "Another model or video is still processing. Wait for it to finish before editing.".into(), None);
                 continue;
             }
-            if (MOBILE || cfg!(test)) && matches!(q.tool.as_str(),"build"|"script"|"python") {
+            if (self.set.voxel || MOBILE || cfg!(test)) && matches!(q.tool.as_str(),"build"|"script"|"python") {
                 if self.ed.modal.is_some() || self.ed.ride.is_some() || self.ed.stroke.is_some() {
                     self.reply(&q.id,false,"Finish the active edit first.".into(),None);
                     continue;
                 }
                 let python=q.tool=="python";
                 let replace=python && self.ed.script.1 && q.args["edit"].as_array().is_some_and(|a|!a.is_empty());
+                let voxel=self.set.voxel;
                 let copy=self.ed.build_copy(python);
                 let (tx,rx)=channel();
                 let (id,tool,args)=(q.id,q.tool,q.args);
                 self.view.guests.visit(&q.from,now,vec![]);
                 let redraw=ctx.clone();
                 let _=std::thread::Builder::new().name("build".into()).stack_size(16<<20).spawn(move || {
-                    let _=tx.send(model_job(copy,&tool,&args));
+                    let _=tx.send(model_job(copy,&tool,&args,voxel));
                     redraw.request_repaint();
                 });
                 self.building=Some(Building{id,from:q.from,revision:self.ed.revision,python,replace,rx});
@@ -992,7 +1018,7 @@ impl App {
             match r {
                 Ok(out @ (agent::Out::Text(_) | agent::Out::Pic(..))) => {
                     let (s, i) = match out { agent::Out::Pic(s, i) => (s, Some(i)), agent::Out::Text(s) => (s, None), _ => unreachable!() };
-                    if !["get_scene", "check_model", "library", "look_around", "see_reference", "proportions", "blueprint", "find_sounds"].contains(&q.tool.as_str()) { self.ai_checkpoint(); }
+                    if !(q.tool=="scenes" && q.args["action"]!="set" && q.args["action"]!="clear") && !["get_scene", "check_model", "library", "look_around", "see_reference", "proportions", "blueprint", "find_sounds"].contains(&q.tool.as_str()) { self.ai_checkpoint(); }
                     if self.watching() && (q.tool == "build" || q.tool == "script") { self.ed.reveal(&had); }
                     if q.tool == "build" || q.tool == "script" || q.tool == "python" { self.ed.say("AI changed the scene"); }
                     self.reply(&q.id, true, s, i);
@@ -1081,7 +1107,10 @@ impl App {
                 ui.selectable_value(&mut custom,true,"My Cloudflare Worker");
             });
             if custom {
-                ui.add(Label::new("Deploy the RuForma Worker on your account, then paste its HTTPS address.").wrap());
+                ui.label("1. Sign in to Cloudflare and connect your GitHub account.");
+                ui.hyperlink_to("Deploy on Cloudflare","https://deploy.workers.cloudflare.com/?url=https://github.com/imnotnathan99-dev/RuForma-Studio/tree/app-build-1.0.13/mcp");
+                ui.label("2. If importing manually, choose app-build-1.0.13 and set the root directory to mcp. Keep both Durable Object bindings.");
+                ui.label("3. Paste the deployed workers.dev URL below and switch server. Copy the new private MCP link into your AI.");
                 ui.hyperlink_to("Worker source and setup guide","https://github.com/imnotnathan99-dev/RuForma-Studio/tree/app-build-1.0.13/mcp");
                 ui.add(TextEdit::singleline(&mut address).hint_text("https://my-studio.account.workers.dev").desired_width(f32::INFINITY).margin(vec2(8.,7.)));
             }
@@ -1223,7 +1252,7 @@ impl App {
             }
         }
         if self.stage != Stage::Loading { self.agent(ctx, now); }
-        if self.stage == Stage::Editor { self.link_window(ctx); }
+        if self.stage != Stage::Loading { self.link_window(ctx); }
         if self.stage != Stage::Loading { self.knock(ctx, now); }
         if self.stage != Stage::Loading { self.about_window(ctx); update::window(ctx); }
         if self.stage!=Stage::Loading {
@@ -1232,6 +1261,22 @@ impl App {
             update::startup(ctx);
         }
         self.music_window(ctx);
+        if let Some(rx)=self.download.take(){
+            match rx.try_recv(){
+                Ok(Ok((path,msg)))=>{files::written(&path);self.ed.say(format!("Exported {msg}"));}
+                Ok(Err(e))=>self.ed.err(format!("Export failed. {e}")),
+                Err(TryRecvError::Disconnected)=>self.ed.err("Export stopped. Try a smaller selection."),
+                Err(TryRecvError::Empty)=>{
+                    self.download=Some(rx);
+                    egui::Modal::new(Id::new("exporting")).show(ctx,|ui|{
+                        ui.set_width(230.);
+                        ui.horizontal(|ui|{ui.spinner();ui.heading("Preparing download");});
+                        ui.label("Packaging geometry and materials…");
+                    });
+                    ctx.request_repaint();
+                }
+            }
+        }
         self.sounds(ctx, now, toasts);
     }
 }

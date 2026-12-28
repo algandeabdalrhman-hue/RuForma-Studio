@@ -63,7 +63,18 @@ fn glow(p: &Painter, c: Pos2, r: f32, col: Color32) {
     p.add(m);
 }
 
-pub const LOAD_TIME: f32 = 8.8;
+pub const LOAD_TIME: f32 = 12.2;
+fn intro_number(t:f32)->u32 {
+    let x=((t-4.85)/2.4).clamp(0.,1.);
+    1+(29999.*x*x*(3.-2.*x)).round() as u32+(10000.*((t-7.25)/4.35).clamp(0.,1.)).round() as u32
+}
+#[test]
+fn studio_intro_count(){
+    assert_eq!(intro_number(0.),1);
+    assert_eq!(intro_number(7.25),30000);
+    assert!(intro_number(9.)>30000);
+    assert_eq!(intro_number(500.),40000);
+}
 pub fn loading(ui: &mut Ui, _tex: TextureId, t: f32, done: f32, seen: bool) -> bool {
     let r=ui.max_rect();
     let p=ui.painter();
@@ -81,8 +92,8 @@ pub fn loading(ui: &mut Ui, _tex: TextureId, t: f32, done: f32, seen: bool) -> b
     if a>0. {p.image(tex.id(),Rect::from_center_size(c,Vec2::splat(k*(0.39+0.04*smooth(t/4.6)))),Rect::from_min_max(Pos2::ZERO,pos2(1.,1.)),fade(Color32::WHITE,a));}
     if t>=4.6 {
         let a=smooth((t-4.6)/0.28);
-        let n=1+(29999.*smooth((t-4.85)/2.4)) as u32;
-        let label=if n==30000 {"30,000+".to_owned()} else if n>=1000 {format!("{},{:03}",n/1000,n%1000)} else {n.to_string()};
+        let n=intro_number(t);
+        let label=if n==40000 {"40,000".to_owned()} else if n>=1000 {format!("{},{:03}",n/1000,n%1000)} else {n.to_string()};
         let sz=(k*0.17).min(104.);
         let at=c-vec2(0.,sz*0.28);
         glow(p,at,sz*2.6,fade(Color32::from_rgba_unmultiplied(25,255,115,65),a));
@@ -188,13 +199,13 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String], cards:&mut S
     let r = ui.max_rect();
     let p = ui.painter().clone();
     p.rect_filled(r, 0.0, BG);
-    backdrop(ui, fade(Color32::from_gray(64), ease(t / 1.4)));
-    glow(&p,r.center()+vec2(-r.width()*0.32,16.0*t.sin()),r.width()*0.54,Color32::from_rgba_unmultiplied(221,8,30,100));
-    glow(&p,r.right_center(),r.width()*0.6,Color32::from_rgba_unmultiplied(151,0,20,103));
-    for i in 1..42 {
-        let f=i as f32;
-        let pos=r.min+vec2(r.width()*(f*0.618+t*0.006).fract(),r.height()*(1.-(f*0.423+t*(0.016+0.002*(f%7.))).fract()));
-        p.circle_filled(pos,1.+f%2.,Color32::from_rgba_unmultiplied(255,42,57,90));
+    // Viewport grid behind a centered start panel.
+    for i in -24..=24 {
+        let d=i as f32*38.;
+        let mid=r.center();
+        let line=Stroke::new(1.,Color32::from_gray(30));
+        p.line_segment([mid+vec2(d-900.,-450.),mid+vec2(d+900.,450.)],line);
+        p.line_segment([mid+vec2(d-900.,450.),mid+vec2(d+900.,-450.)],line);
     }
     let narrow = r.width() < 520.0;
     let low = r.height() < 480.0;
@@ -204,17 +215,18 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String], cards:&mut S
         if q.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand); }
         q
     };
-    let pad = if narrow { 12.0 } else { 24.0 };
+    let pad = if narrow { 12.0 } else { (r.width()*0.06).min(72.) };
     let width = (r.width() - 2.0 * pad).min(1050.0);
     let x = r.center().x - width * 0.5;
-    let top = r.top() + 30.0;
+    let top = r.top() + if low {26.} else {34.};
     let red = Color32::from_rgb(255, 47, 65);
-    let header = Rect::from_min_size(r.min, vec2(r.width(), 60.0));
-    p.rect_filled(header, 0.0, Color32::from_rgb(6,6,7));
+    let header = Rect::from_min_size(r.min, vec2(r.width(), 2.*(top-r.top())));
+    p.rect_filled(header, 0.0, Color32::from_rgb(18,18,20));
+    p.line_segment([header.left_bottom(),header.right_bottom()],Stroke::new(2.,RED));
     logo(&p, tex, Rect::from_center_size(pos2(x+20.0,top),Vec2::splat(40.0)),1.0,0.0,TEXT);
     let labels = width > 690.0;
     if width > 405.0 {
-        p.text(pos2(x+48.0,top),Align2::LEFT_CENTER,"RuForma Studio",bold(if labels {18.0} else {14.0}),TEXT);
+        p.text(pos2(x+48.0,top),Align2::LEFT_CENTER,"RuForma Studio",bold(if labels {17.0} else {14.0}),TEXT);
     }
     let actions = [(ph::FOLDER_OPEN,"Open",MenuAct::Open),(ph::DOWNLOAD_SIMPLE,"Import",MenuAct::Import),(ph::PLUGS_CONNECTED,"AI",MenuAct::Link),(ph::INFO,"Terms",MenuAct::About),(ph::ARROWS_CLOCKWISE,"Update",MenuAct::Update),(ph::POWER,"Quit",MenuAct::Quit)];
     let n = if crate::files::MOBILE {5} else {6};
@@ -228,15 +240,18 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String], cards:&mut S
         if q.clicked() { out=Some(action); }
     }
     let bottom = r.bottom()-if low {56.0} else {72.0};
-    let columns = width > 555.0 && !recent.is_empty();
-    let body_w = if columns { width*0.62 } else { width.min(740.0) };
+    let columns = width>510.;
+    let panel=Rect::from_min_max(pos2(x-8.,header.bottom()+7.),pos2(x+width+8.,bottom-5.));
+    p.rect_filled(panel,8.,Color32::from_rgb(29,29,32));
+    p.rect_stroke(panel,8.,Stroke::new(1.,LINE),StrokeKind::Inside);
+    let body_w = if columns { width*0.52 } else { width.min(740.0) };
     let left = if columns {x} else {r.center().x-body_w*0.5};
     let h = (bottom-header.bottom()).max(60.0);
-    let y = header.bottom()+((h-290.0)*0.35).max(0.0)+if low {42.0} else {52.0};
-    if body_w>325. {
-        p.text(pos2(left,y-23.),Align2::LEFT_CENTER,"New project",bold(if low {16.} else {20.}),TEXT);
+    let y = header.bottom()+if low {52.0} else {68.0};
+    if body_w>355. {
+        p.text(pos2(left,y-23.),Align2::LEFT_CENTER,"New file",bold(if low {15.} else {18.}),TEXT);
     }
-    let sw=if body_w>325. { (body_w*0.23).clamp(78.,116.) } else { (body_w-6.)*0.5 };
+    let sw=if body_w>355. { (body_w*0.23).clamp(78.,116.) } else { (body_w-6.)*0.5 };
     for (i,(plain,title)) in [(true,"Default"),(false,"Unreal")].into_iter().enumerate() {
         let rect=Rect::from_min_size(pos2(left+body_w-sw-(1-i) as f32*(sw+6.),y-40.),vec2(sw,33.));
         let q=button(ui,rect,title);
@@ -247,31 +262,48 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String], cards:&mut S
     }
     let cw = (body_w-12.0)*0.5;
     let reserve = if !columns && !recent.is_empty() && h>158.0 {94.0} else {0.0};
-    let ch = (bottom-y-12.0-reserve).clamp(52.0,220.0);
+    let ch = (bottom-y-14.0-reserve).clamp(52.0,340.0);
+    let stacked=columns && ch>=142.;
     for (i,(st,title,caption)) in [(Start::Empty,"Empty baseplate","Build from scratch"),(Start::Dummy,"Start with dummy","Character ready to pose")].into_iter().enumerate() {
-        let b = Rect::from_min_size(pos2(left+i as f32*(cw+12.0),y),vec2(cw,ch));
+        let b = if stacked {Rect::from_min_size(pos2(left,y+i as f32*(ch+6.)*0.5),vec2(body_w,(ch-6.)*0.5))}else{Rect::from_min_size(pos2(left+i as f32*(cw+12.0),y),vec2(cw,ch))};
         let q = button(ui,b,title);
         let accent = if i==0 {red} else {Color32::from_rgb(255,85,98)};
-        p.rect_filled(b,12.0,if q.hovered() {HOVER} else if i==0 {Color32::from_rgb(33,10,14)} else {Color32::from_rgb(19,16,18)});
-        p.rect_stroke(b,12.0,Stroke::new(1.0,if q.hovered() {accent} else {LINE}),StrokeKind::Inside);
-        let clip = p.with_clip_rect(b.shrink(2.0));
-        let sub = ch>135.0 && cw>190.0;
-        let preview=Rect::from_min_max(b.min+vec2(4.,4.),b.max-vec2(4.,if sub {55.}else{39.}));
-        if preview.height()>6. { cards.preview(i,&clip,preview,rd); }
-        let row = b.left_bottom()+vec2(12.0,if sub {-37.0} else {-21.0});
-        clip.text(row,Align2::LEFT_CENTER,title,bold(if cw<190.0 {11.0} else {15.0}),TEXT);
-        if sub {clip.text(row+vec2(0.0,19.0),Align2::LEFT_CENTER,caption,font(11.5),DIM);}
-        if cw>205.0 {glyph(&clip,pos2(b.right()-21.0,row.y),ph::PLUS,19.0,accent);}
+        p.rect_filled(b,5.,if q.hovered(){HOVER}else{Color32::from_rgb(44,44,48)});
+        let clip=p.with_clip_rect(b.shrink(2.));
+        let preview=if stacked {
+            Rect::from_min_size(b.min+vec2(3.,3.),vec2((b.width()*0.37).min(180.),b.height()-6.))
+        }else{Rect::from_min_max(b.min+vec2(3.,3.),b.max-vec2(3.,31.))};
+        if preview.height()>5. {cards.preview(i,&clip,preview,rd);}
+        let row=if stacked {pos2(preview.right()+10.,b.center().y-9.)}else{b.left_bottom()+vec2(7.,-16.)};
+        clip.text(row,Align2::LEFT_CENTER,title,bold(if body_w<365. {11.}else{14.}),TEXT);
+        if stacked {
+            clip.text(row+vec2(0.,20.),Align2::LEFT_CENTER,caption,font(if body_w<365.{10.}else{12.}),DIM);
+            if body_w>375. {glyph(&clip,b.right_center()-vec2(17.,0.),ph::PLUS,18.,accent);}
+        }
         if q.clicked() { out=Some(MenuAct::New(st)); }
     }
     let rx = if columns {left+body_w+24.0} else {left};
     let ry = if columns {y} else {y+ch+40.0};
+    if columns {
+        p.line_segment([pos2(rx-12.,y-35.),pos2(rx-12.,bottom-16.)],Stroke::new(1.,LINE));
+        if recent.is_empty(){
+            p.text(pos2(rx,ry-20.),Align2::LEFT_CENTER,"Recent files",bold(15.),TEXT);
+            for (i,(label,action)) in [("Open project",MenuAct::Open),("Import model",MenuAct::Import),("Connect AI",MenuAct::Link)].into_iter().enumerate(){
+                let b=Rect::from_min_size(pos2(rx,ry+40.*i as f32),vec2(x+width-rx,36.));
+                if b.bottom()>bottom-7. {break;}
+                let q=button(ui,b,label);
+                p.rect_filled(b,4.,if q.hovered(){HOVER}else{PANEL});
+                p.text(b.left_center()+vec2(12.,0.),Align2::LEFT_CENTER,label,bold(13.),TEXT);
+                if q.clicked(){out=Some(action);}
+            }
+        }
+    }
     if !recent.is_empty() && ry+32.0<=bottom {
         let w=if columns {x+width-rx} else {body_w};
         let rows=if columns {((bottom-ry)/68.).floor().clamp(1.,4.) as usize} else {1};
         let pages=recent.len().div_ceil(rows);
         cards.page=cards.page.min(pages-1);
-        p.text(pos2(rx,ry-20.),Align2::LEFT_CENTER,"My projects",bold(14.),TEXT);
+        p.text(pos2(rx,ry-20.),Align2::LEFT_CENTER,"Recent files",bold(14.),TEXT);
         if pages>1 {
             let nav=Rect::from_min_size(pos2(rx+w-72.,ry-37.),vec2(72.,32.));
             if button(ui,nav,"Next projects").clicked(){cards.page=(cards.page+1)%pages;}

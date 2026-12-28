@@ -197,6 +197,81 @@ const nameOf = (d: string) => str(d);
 
 export const TOOLS = [
   {
+    "name": "scenes",
+    "title": "Camera scenes",
+    "description": "RuForma Studio 1.0.23+. List, set, play or clear the saved camera sequence. Use list before editing. Set replaces all shots in one undo step. Frame numbers at 60 fps, Z up. Move smoothly to the next shot unless cut is true. After set, use record_video with orbit 0 and no explicit camera to film the sequence.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "set",
+            "play",
+            "clear"
+          ]
+        },
+        "shots": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "required": [
+              "frame",
+              "eye",
+              "target",
+              "fov"
+            ],
+            "properties": {
+              "frame": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 7200
+              },
+              "eye": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "target": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "fov": {
+                "type": "number",
+                "minimum": 10,
+                "maximum": 110
+              },
+              "cut": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 40
+              }
+            }
+          }
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     name: "get_scene",
     title: "Read the scene",
     description: "List every object in the open RuForma Studio project with its name, position, rotation, size, color, modifiers and face count.",

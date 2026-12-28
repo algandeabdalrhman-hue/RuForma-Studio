@@ -268,7 +268,17 @@ public final class MainActivity extends Activity {
                     if (give == null || d.getData() == null) return;
                     try (InputStream in = new FileInputStream(give); OutputStream out = getContentResolver().openOutputStream(d.getData(), "wt")) { copy(in, out); }
                     new File(give).delete();
-                    say("Saved");
+                    runOnUiThread(()->{
+                        if(isFinishing() || isDestroyed()) return;
+                        new android.app.AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle("Download saved")
+                            .setMessage("Join our Discord to share your work and get help with RuForma Studio.")
+                            .setNegativeButton("Close",null)
+                            .setPositiveButton("Join Discord",(dialog,which)->{
+                                try {startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://discord.gg/RjJZKQFVKd")));}
+                                catch(ActivityNotFoundException e){say("No browser available");}
+                            }).show();
+                    });
                 } else if (d.getClipData() != null) { for (int i = 0; i < d.getClipData().getItemCount(); i++) take(code, d.getClipData().getItemAt(i).getUri()); }
                 else if (d.getData() != null) take(code, d.getData());
             } catch (IOException | RuntimeException e) { say("Couldn't use that file"); }

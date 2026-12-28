@@ -31,6 +31,12 @@ impl App {
                 if ui.button("Terms and copyright").clicked() { about::open(ui.ctx()); ui.close_menu(); }
             });
             }
+            ui.menu_button("Engines",|ui|{
+                for (flag,label) in [(false,"Mesh Code 4.0"),(true,"Voxel Engine 2.5")] {
+                    if ui.selectable_value(&mut self.set.voxel,flag,label).clicked(){self.set.save();ui.close_menu();}
+                }
+                ui.label("Applies to future AI edits");
+            });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x=4.;
                 if icon(ui,ph::CORNERS_OUT,self.fullscreen,32.,"Fullscreen (F11)").clicked() {
@@ -113,6 +119,7 @@ impl App {
         let h = if short { 34.0 } else { 40.0 };
         TopBottomPanel::top("ribbon").exact_height(h + 6.0).frame(egui::Frame::new().fill(RAISED).inner_margin(Margin::symmetric(8, 3))).show(ctx, |ui| ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x=3.;
+            if tab==1 && ui.selectable_label(self.scenes_open,"Scenes").clicked(){self.scenes_open^=true;}
             let mode=match self.ed.mode {Mode::Object=>"Object Mode",Mode::Edit=>"Edit Mode",Mode::Sculpt=>"Sculpt Mode"};
             ui.menu_button(RichText::new(format!("{}  {}",ph::CARET_DOUBLE_DOWN,mode)).font(bold(13.)).color(TEXT),|ui|{
                 for (title,command) in [("Object Mode",C::ObjMode),("Edit Mode",C::Tab),("Sculpt Mode",C::Sculpt)] {

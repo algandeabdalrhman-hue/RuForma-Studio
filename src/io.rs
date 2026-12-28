@@ -697,6 +697,7 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> (rbx_
         let hide = Material { color: [1.0, 1.0, 1.0, 0.0], ..Default::default() };
         tree.add(&o.name, part("Part", &o.name, up(o.pos * k), conv(o.quat()), Vec3::splat(0.2), &hide).with_property("CanCollide", false).with_property("CanQuery", false).with_property("CanTouch", false).with_property("CastShadow", false).with_child(b));
     }
+    let mut texture:Option<(u64,image::RgbaImage)>=None;
     for i in it {
         let o = i.o;
         let mt = o.mats.first().cloned().unwrap_or_default();
@@ -713,7 +714,7 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> (rbx_
         }
         let plain = o.mods.iter().all(|m| !m.on) && o.scale.min_element() > 0.0;
         let round = |a: f32, b: f32| (a - b).abs() < 0.01 * a.max(b);
-        let native = match o.prim.filter(|_| plain) {
+        let native = match o.prim.filter(|_| plain && o.mats.len()<=1 && mt.tex.is_none()) {
             Some(Prim::Cube) => Some(part("Part", &o.name, up(c), r, size, &mt)),
             Some(Prim::UvSphere | Prim::IcoSphere) if round(d.x, d.y) && round(d.y, d.z) => Some(part("Part", &o.name, up(c), r, size, &mt).with_property("Shape", Enum::from_u32(0))),
             // Roblox cylinders lie along X.
@@ -733,7 +734,25 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> (rbx_
         for f in &m.faces {
             let n = m.face_normal(f);
             if n == Vec3::ZERO { continue; }
-            let mt = o.mats.get(f.mat as usize).unwrap_or(&mt);
+            let mut baked=o.mats.get(f.mat as usize).or_else(||o.mats.last()).unwrap_or(&mt).clone();
+            // Roblox parts cannot carry arbitrary UVs. Sample each face in the
+            // same UV convention as the viewport, retaining the base tint.
+            if let Some(t)=baked.tex.take() {
+                if texture.as_ref().map(|v|v.0)!=Some(t.id) {
+                    let im=image::load_from_memory(&t.bytes).map_err(es)?;
+                    texture=Some((t.id,im.into_rgba8()));
+                }
+                if let Some((_,im))=&texture {
+                    let center=f.uv.iter().copied().sum::<Vec2>() / f.uv.len().max(1) as f32;
+                    let mut sum=glam::Vec4::ZERO;
+                    for uv in f.uv.iter().map(|v|center.lerp(*v,0.55)).chain(std::iter::once(center)){
+                        let q=|u:f32,n:u32|((u.rem_euclid(1.)*n as f32) as u32).min(n-1);
+                        sum+=glam::Vec4::from(im.get_pixel(q(uv.x,im.width()),q(1.-uv.y,im.height())).0.map(|x|x as f32));
+                    }
+                    baked.color=(glam::Vec4::from(baked.color)*sum/(255.*(f.uv.len()+1) as f32)).to_array();
+                }
+            }
+            let mt=&baked;
             let p: Vec<Vec3> = f.v.iter().map(|v| m.pos[*v as usize]).collect();
             if p.len() == 4 {
                 let (a, b) = (p[1] - p[0], p[3] - p[0]);
@@ -877,6 +896,19 @@ mod t {
         assert_eq!(obj[0].mesh.faces[0].uv[2],Vec2::Y);
         let bad=String::from_utf8_lossy(bytes).replace("[0,1,2]","[0,1,3]");
         assert!(buffer_geometry(bad.as_bytes(),"Tri").is_err());
+    }
+    #[test]
+    fn studio_rbxm_texture(){
+        let mut s=scene(); s.objects.truncate(1);
+        let mut png=std::io::Cursor::new(vec![]);
+        image::RgbaImage::from_pixel(2,2,image::Rgba([190,20,25,255])).write_to(&mut png,image::ImageFormat::Png).unwrap();
+        s.objects[0].mats=vec![Material{color:[1.;4],tex:Some(Arc::new(Tex{name:"Scales".into(),bytes:png.into_inner(),id:new_id()})),..Default::default()}];
+        let path=std::env::temp_dir().join(format!("tint-{}.rbxm",std::process::id()));
+        export(&s,&path,Fmt::Rbxm,&Default::default()).unwrap();
+        let parts=import(&path).unwrap();
+        assert!(!parts.is_empty());
+        for o in parts {let c=o.mats[0].color; assert!(c[0]>0.70 && c[1]<0.12 && c[2]<0.13,"{c:?}");}
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn studio_groups_and_budget() {

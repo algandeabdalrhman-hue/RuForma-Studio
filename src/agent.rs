@@ -65,6 +65,7 @@ pub fn run_tracked(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<cr
 
 fn dispatch(ed: &mut Editor, tool: &str, args: &Value, route: &mut Vec<crate::camera::Camera>) -> R<Out> {
     match tool {
+        "scenes" => Ok(Out::Text(crate::scenes::tool(ed,args)?)),
         "get_scene" => Ok(Out::Text(describe(ed))),
         "undo" => { ed.undo(); Ok(Out::Text(ed.toast.last().map(|t| t.0.clone()).unwrap_or_default())) }
         "screenshot" => {
@@ -381,6 +382,9 @@ pub fn film(mut e: Editor, s: Shoot) -> R<Done> {
             let from = if r > 1e-3 && s > 1e-3 { let (p, q) = (u.y.atan2(u.x), v.y.atan2(v.x)); let mut d = q - p; let t = std::f32::consts::TAU; d -= (d / t).round() * t; let (g, r) = (p + d * k, r + (s - r) * k); Vec3::new(g.cos() * r, g.sin() * r, u.z + (v.z - u.z) * k) } else { u.lerp(v, k) };
             craft::aim(&mut e, at + from, at); }
         if s.orbit != 0.0 { let d = e.cam.dist; let at = e.cam.target; e.cam = turn; let (y, p) = (turn.yaw + (s.orbit * i as f32 / n as f32).to_radians(), turn.pitch); e.cam.view(y, p); craft::settle(&mut e); e.cam.dist = d; e.cam.target = at; }
+        if s.cam.is_none() && s.orbit==0.0 && s.chase.is_none() {
+            crate::scenes::sample(&mut e.cam,&e.scene.shots,(s.from+t)*crate::anim::FPS);
+        }
         let still = e.cam;
         e.cam.target += gone;
         let p = crate::soft::picture_at(&e.frame(), s.size.0, s.size.1, false);

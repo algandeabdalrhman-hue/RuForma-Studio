@@ -20,6 +20,10 @@ impl Default for Camera {
     fn default() -> Self { Camera { target: Vec3::new(0.,0.,2.), dist: 26.0, yaw: -0.7707963, pitch: 0.5707963, ortho: false, fov: 50f32.to_radians(), kick: 0.0, aspect: 0.0, goal: None } }
 }
 impl Camera {
+    pub fn snap_to(&mut self,target:Vec3,dist:f32,yaw:f32,pitch:f32,fov:f32){
+        self.goal=None;self.ortho=false;self.kick=0.;self.target=target;self.dist=dist;
+        self.yaw=yaw;self.pitch=pitch.clamp(-1.569,1.569);self.fov=fov;
+    }
     pub fn forward(&self) -> Vec3 { let (sp, cp) = self.pitch.sin_cos(); let (sy, cy) = self.yaw.sin_cos(); -Vec3::new(cp * cy, cp * sy, sp) }
     pub fn right(&self) -> Vec3 { let (s, c) = self.yaw.sin_cos(); Vec3::new(-s, c, 0.0) }
     pub fn up(&self) -> Vec3 { self.right().cross(self.forward()) }

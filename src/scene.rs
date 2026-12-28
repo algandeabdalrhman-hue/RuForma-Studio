@@ -88,6 +88,7 @@ impl Object {
 
 #[derive(Clone, Default, Serialize, Deserialize, Debug)]
 pub struct Scene {
+    #[serde(default,skip_serializing_if="Vec::is_empty")] pub shots:Vec<crate::scenes::Shot>,
     pub objects: Vec<Object>, #[serde(default)] pub sky: crate::light::Sky, #[serde(default)] pub clip: crate::anim::Clip,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub sounds: Vec<Arc<crate::sfx::Sound>>,
     /// Recordings the sounds use that RuForma Studio doesn't come with.
