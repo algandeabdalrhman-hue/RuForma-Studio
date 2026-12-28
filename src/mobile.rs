@@ -214,7 +214,7 @@ mod android {
     #[no_mangle] pub extern "system" fn Java_app_real_studio_Core_text(mut env: JNIEnv, _: JClass, s: JString) { let s = st(&mut env, &s); text(s); }
     #[no_mangle] pub extern "system" fn Java_app_real_studio_Core_key(_: JNIEnv, _: JClass, k: jint) { key(k); }
     #[no_mangle] pub extern "system" fn Java_app_real_studio_Core_picked(mut env: JNIEnv, _: JClass, kind: JString, p: JString) { let (k, p) = (st(&mut env, &kind), st(&mut env, &p)); picked(&k, p.into()); }
-    #[no_mangle] pub extern "system" fn Java_app_real_studio_Core_pause(_: JNIEnv, _: JClass) { pause(); }
+    #[no_mangle] pub extern "system" fn Java_app_real_studio_Core_pause(_: JNIEnv, _: JClass) { let _ = std::panic::catch_unwind(pause); }
     #[no_mangle] pub extern "system" fn Java_app_real_studio_Core_work(_: JNIEnv, _: JClass) -> jni::sys::jboolean { work() as u8 }
     #[no_mangle] pub extern "system" fn Java_app_real_studio_Core_frame(_: JNIEnv, _: JClass) -> jint { frame() }
     #[no_mangle] pub extern "system" fn Java_app_real_studio_Core_ask(env: JNIEnv, _: JClass) -> jstring { next_ask().and_then(|s| env.new_string(s).ok()).map_or(std::ptr::null_mut(), |s| s.into_raw()) }

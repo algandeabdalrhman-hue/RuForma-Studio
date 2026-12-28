@@ -168,7 +168,27 @@ impl Editor {
     fn restore(&mut self, s: Snap) { self.scene = s.scene; self.sel = s.sel; self.mode = s.mode; self.esel = s.esel; self.smode = s.smode; self.stroke = None; if self.anim { self.pose(); } else { self.scene.unpose(); } }
     pub fn commit(&mut self, name: &str, before: Snap) {
         self.undo.push((name.into(), before));
-        if self.undo.len() > 200 { self.undo.remove(0); }
+        if crate::MOBILE {
+            // Snapshots share meshes. Count each retained allocation only once, newest first.
+            let mut seen = std::collections::HashSet::new();
+            let mut bytes = 0usize;
+            let mut keep = 0;
+            for (_, snap) in self.undo.iter().rev().take(48) {
+                let objects = &snap.scene.objects;
+                bytes = bytes.saturating_add(std::mem::size_of_val(objects.as_slice()));
+                for obj in objects {
+                    let mesh = &obj.mesh;
+                    if seen.insert(std::sync::Arc::as_ptr(mesh)) {
+                        bytes = bytes.saturating_add(std::mem::size_of_val(mesh.pos.as_slice()))
+                            .saturating_add(std::mem::size_of_val(mesh.faces.as_slice()));
+                    }
+                }
+                if keep > 0 && bytes > 64 * 1024 * 1024 { break; }
+                keep += 1;
+            }
+            let excess = self.undo.len() - keep;
+            self.undo.drain(..excess);
+        } else if self.undo.len() > 200 { self.undo.remove(0); }
         self.redo.clear();
         self.last = None;
         self.dirty = true;

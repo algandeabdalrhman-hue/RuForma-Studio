@@ -37,9 +37,33 @@ public final class MainActivity extends Activity {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }
+        if (Build.VERSION.SDK_INT >= 30) new Thread(this::noteExit, "exit-report").start();
         screen = new Screen();
         setContentView(screen);
         screen.requestFocus();
+    }
+    // Save only OS diagnostics, locally, for the user's Copy problem report button.
+    @android.annotation.TargetApi(30)
+    private void noteExit() {
+        try {
+            java.util.List<android.app.ApplicationExitInfo> history =
+                getSystemService(android.app.ActivityManager.class).getHistoricalProcessExitReasons(getPackageName(), 0, 3);
+            File dir = new File(getFilesDir(), "settings");
+            dir.mkdirs();
+            try (java.io.FileWriter out = new java.io.FileWriter(new File(dir, "last-exit.txt"))) {
+                for (android.app.ApplicationExitInfo e : history) {
+                    String why;
+                    switch (e.getReason()) {
+                        case android.app.ApplicationExitInfo.REASON_LOW_MEMORY: why = "low memory"; break;
+                        case android.app.ApplicationExitInfo.REASON_ANR: why = "not responding"; break;
+                        case android.app.ApplicationExitInfo.REASON_CRASH_NATIVE: why = "native crash"; break;
+                        case android.app.ApplicationExitInfo.REASON_CRASH: why = "Java crash"; break;
+                        default: why = "reason " + e.getReason();
+                    }
+                    out.write("[" + e.getTimestamp()/1000 + "] Android " + why + ", status " + e.getStatus() + ", RSS " + e.getRss() + " KB\n");
+                }
+            }
+        } catch (Exception unavailable) { android.util.Log.w("RuForma", "Exit history unavailable", unavailable); }
     }
     /** Hides the status and navigation bars. A swipe from the edge shows them for a moment. */
     private void immerse() {
@@ -56,8 +80,9 @@ public final class MainActivity extends Activity {
     private final Handler hands = new Handler(Looper.getMainLooper());
     private final Runnable work = this::work;
     @Override protected void onPause() {
-        screen.queueEvent(Core::pause);
+        // Do not block the Activity on a large project save while the GL thread pauses.
         screen.onPause();
+        screen.queueEvent(Core::pause);
         away = stay;
         if (away) {
             try { startForegroundService(new Intent(this, Stay.class)); hands.postDelayed(work, 250); }

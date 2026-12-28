@@ -269,6 +269,15 @@ impl Renderer {
 
     fn upload(&mut self, gl: &glow::Context, f: &Frame) {
         unsafe {
+            if !self.tex.is_empty() {
+                let used: std::collections::HashSet<_> = f.objs.iter()
+                    .flat_map(|o| o.mats.iter()).filter_map(|m| m.tex.as_ref().map(|t| t.id)).collect();
+                self.tex.retain(|id, handle| {
+                    if used.contains(id) { return true; }
+                    if let Some(texture) = handle.take() { gl.delete_texture(texture); }
+                    false
+                });
+            }
             for o in &f.objs {
                 for t in o.mats.iter().filter_map(|m| m.tex.as_ref()) {
                     self.tex.entry(t.id).or_insert_with(|| {

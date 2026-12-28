@@ -174,7 +174,7 @@ impl App {
             match agent::jpeg(&i) { Ok(b) => self.reply(&s.id, true, "The 3D view in RuForma Studio.".into(), Some(b)), Err(e) => self.reply(&s.id, false, e, None) }
         }
         // The system may end the app at any time, so save soon after each change.
-        if MOBILE && self.ed.dirty && self.stage == Stage::Editor && self.away.save.is_some() && passed(self.away.save) > 3.0 { self.away.save = None; self.save(false); }
+        if MOBILE && self.ed.dirty && self.stage == Stage::Editor && self.away.save.is_some() && passed(self.away.save) > 3.0 { self.away.save = None; if self.save(false) { self.mark(); } else { self.away.save = t; } }
         true
     }
     /// Notes what is open and that the app is still alive, to pick up from if the phone ends it.
@@ -854,7 +854,7 @@ impl App {
             match r {
                 Ok(out @ (agent::Out::Text(_) | agent::Out::Pic(..))) => {
                     let (s, i) = match out { agent::Out::Pic(s, i) => (s, Some(i)), agent::Out::Text(s) => (s, None), _ => unreachable!() };
-                    if !["get_scene", "check_model", "library", "look_around", "see_reference", "proportions", "blueprint", "find_sounds"].contains(&q.tool.as_str()) { self.away.done += 1; self.away.save = Some(std::time::SystemTime::now()); }
+                    if !["get_scene", "check_model", "library", "look_around", "see_reference", "proportions", "blueprint", "find_sounds"].contains(&q.tool.as_str()) { self.away.done += 1; if self.away.on && self.away.save.is_none() { self.away.save = Some(std::time::SystemTime::now()); } }
                     if self.watching() && (q.tool == "build" || q.tool == "script") { self.ed.reveal(&had); }
                     if q.tool == "build" || q.tool == "script" || q.tool == "python" { self.ed.say("AI changed the scene"); }
                     self.reply(&q.id, true, s, i);
@@ -950,7 +950,11 @@ impl App {
                 if ui.checkbox(&mut on, "Build in the background").changed() { self.set.link_rest = !on; self.set.save(); }
                 ui.add(Label::new(RichText::new("Uses some battery. Stops after an hour without a request.").color(DIM)).wrap());
             }
-            if MOBILE { if let Some(r) = files::settings().and_then(|f| std::fs::read_to_string(f.with_file_name("report.txt")).ok()) { if btn(ui, "Copy problem report").clicked() { ctx.copy_text(r); self.ed.say("Report copied"); } } }
+            if MOBILE { if let Some(r) = files::settings().and_then(|f| {
+                let exit = std::fs::read_to_string(f.with_file_name("last-exit.txt")).unwrap_or_default();
+                let log = std::fs::read_to_string(f.with_file_name("report.txt")).unwrap_or_default();
+                (!exit.is_empty() || !log.is_empty()).then(|| format!("{exit}{log}"))
+            }) { if btn(ui, "Copy problem report").clicked() { ctx.copy_text(r); self.ed.say("Report copied"); } } }
             if !self.set.link_ok.is_empty() {
                 ui.add_space(8.0);
                 ui.separator();
