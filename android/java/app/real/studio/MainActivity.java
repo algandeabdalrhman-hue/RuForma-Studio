@@ -199,7 +199,11 @@ public final class MainActivity extends Activity {
         } catch (ActivityNotFoundException e) { say("This phone has no app for that"); }
     }
     private boolean updating;
-    private void downloadUpdate(String url) {
+    private void downloadUpdate(String requested) {
+        // Both APKs share the editor. Never install the old Real package over the standalone edition.
+        final String url = "app.ruforma.studio".equals(getPackageName()) && requested.endsWith("/RuForma-Studio.apk")
+                ? requested.substring(0, requested.lastIndexOf('/') + 1) + "RuForma-Studio-Standalone.apk"
+                : requested;
         if (updating) return;
         Uri source = Uri.parse(url);
         if (!"https".equals(source.getScheme()) || !"github.com".equals(source.getHost()) ||
