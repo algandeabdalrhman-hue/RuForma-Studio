@@ -1,0 +1,69 @@
+name: Retire superseded RuForma downloads
+on:
+  push:
+    branches: [android-parallel]
+    paths: ['.github/workflows/retire-old-releases.yml']
+permissions:
+  contents: write
+jobs:
+  retire:
+    if: github.repository == 'imnotnathan99-dev/RuForma-Studio' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Keep release 1.0.28 and all source tags
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/releases"
+          gh api "$api/latest" | jq -e '.id == 501603812 and .tag_name=="v1.0.28" and ([.assets[] | select(.state=="uploaded") | .name] | sort)==["RuForma-Studio-Standalone.apk","RuForma-Studio.apk"]'
+          gh api "$api?per_page=100" > current.json
+          for pair in 501586413:v1.0.27 501560919:v1.0.26 501368991:v1.0.25 501317610:v1.0.24 501235356:v1.0.23 501176421:v1.0.22 500979857:v1.0.21 500936220:v1.0.20 500893193:v1.0.19 500851558:v1.0.18 500840025:v1.0.17 500802343:v1.0.16 496283072:v1.0.9; do
+            id=${pair%:*}
+            tag=${pair#*:}
+            jq -e --argjson id "$id" --arg tag "$tag" 'any(.[]; .id==$id and .tag_name==$tag and .draft==false and [.assets[].name]==["RuForma-Studio.apk"])' current.json
+            echo "Retiring $tag"
+            gh api --method DELETE "$api/$id"
+          done
+  install:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 16
+    steps:
+      - name: Inspect downloaded release
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in RuForma-Studio-Standalone.apk RuForma-Studio.apk; do
+            curl -fLsS --retry 3 "https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.28/$apk" -o "$apk"
+            sha256sum "$apk"
+            "$tools/apksigner" verify --print-certs "$apk" | grep 'SHA-256 digest'
+            "$tools/zipalign" -c 4 "$apk"
+            "$tools/aapt" dump badging "$apk" | grep -E 'package:|native-code:|launchable-activity:'
+          done
+          "$tools/aapt" dump xmltree RuForma-Studio-Standalone.apk AndroidManifest.xml
+          unzip -lv RuForma-Studio-Standalone.apk | head -22
+      - name: Start Android 15
+        run: |
+          set -euo pipefail
+          sudo chmod 666 /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager "system-images;android-35;google_apis;x86_64" "emulator" >/tmp/sdklog || { tail /tmp/sdklog; exit 1; }
+          echo no | avdmanager create avd -n test35 -k "system-images;android-35;google_apis;x86_64" --force
+          emulator -avd test35 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > /tmp/emulog 2>&1 &
+          for i in {1..100}; do
+            if adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
+            sleep 3
+          done
+          tail /tmp/emulog
+          adb shell getprop ro.product.cpu.abilist
+          adb shell input keyevent 82
+          adb install RuForma-Studio.apk || true
+          adb install RuForma-Studio-Standalone.apk || { adb logcat -d | grep -iE 'invalid apk|install_failed|parse failed|packageparser|failed to (parse|install|extract)' | tail -40; exit 1; }
+          adb shell pm list packages | grep studio
+          adb shell am start -W -n app.ruforma.studio/app.real.studio.MainActivity
+          sleep 8
+          adb logcat -b crash -d | tail -35
+          adb shell pidof app.ruforma.studio
