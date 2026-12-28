@@ -107,7 +107,7 @@ pub fn loading(ui: &mut Ui, _tex: TextureId, t: f32, done: f32, seen: bool) -> b
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum MenuAct { New(Start), Open, Import, Recent(String), Link, About, Update, Quit }
+pub enum MenuAct { New(Start,crate::scene::Language), Open, Import, Recent(String), Link, About, Update, Quit }
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[allow(dead_code)]
 pub enum Start { Cube, Empty, Sculpt, Vfx, Dummy }
@@ -115,13 +115,14 @@ pub enum Start { Cube, Empty, Sculpt, Vfx, Dummy }
 #[derive(Default)]
 pub struct Starters {
     pub plain: bool,
+    pub choosing:Option<Start>,
     images:std::collections::HashMap<String,Option<TextureHandle>>,
     pending:Option<std::sync::mpsc::Receiver<(String,Option<ColorImage>)>>,
     page:usize,
     frames: Option<[std::sync::Arc<crate::render::Frame>; 2]>,
 }
 impl Starters {
-    pub fn clear(&mut self) { self.frames=None; self.images.clear(); self.pending=None; self.page=0; }
+    pub fn clear(&mut self) { self.choosing=None; self.frames=None; self.images.clear(); self.pending=None; self.page=0; }
     fn thumbnail(&mut self,ctx:&Context,path:&str)->Option<TextureId> {
         if let Some(rx)=&self.pending {
             match rx.try_recv(){
@@ -280,7 +281,7 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
             clip.text(row+vec2(0.,20.),Align2::LEFT_CENTER,caption,font(if body_w<365.{10.}else{12.}),DIM);
             if body_w>375. {glyph(&clip,b.right_center()-vec2(17.,0.),ph::PLUS,18.,accent);}
         }
-        if q.clicked() { out=Some(MenuAct::New(st)); }
+        if q.clicked() { self.choosing=Some(st); }
     }
     let rx = if columns {left+body_w+24.0} else {left};
     let ry = if columns {y} else {y+ch+40.0};
@@ -346,6 +347,51 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
         p.image(texture.id(),icon,Rect::from_min_max(Pos2::ZERO,pos2(1.0,1.0)),Color32::WHITE);
         p.with_clip_rect(b).text(b.left_center()+vec2(54.0,0.0),Align2::LEFT_CENTER,title,font(if width<320.0 {11.0} else {14.0}),TEXT);
         if q.clicked(){ui.ctx().open_url(OpenUrl {url:url.to_owned(),new_tab:true});}
+    }
+    if let Some(st)=cards.choosing {
+        use crate::scene::Language;
+        let mut cancel=false;
+        let response=egui::Modal::new(Id::new("project-language")).show(ui.ctx(),|ui|{
+            let w=(ui.ctx().screen_rect().width()-52.).clamp(210.,480.);
+            ui.set_width(w);
+            ui.horizontal(|ui|{
+                ui.label(RichText::new("New project").font(bold(18.)).color(TEXT));
+                ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ cancel=ui.button("Cancel").clicked(); });
+            });
+            ui.label("Choose a scripting language for AI builds");
+            ui.add_space(5.);
+            ui.spacing_mut().item_spacing=vec2(6.,6.);
+            let options:[(&str,Option<Language>,&[u8]);4]=[
+                ("Python",Some(Language::Python),include_bytes!("../assets/ui/python.jpg")),
+                ("Rhai",Some(Language::Rhai),&[]),
+                ("C++",None,include_bytes!("../assets/ui/cpp.jpg")),
+                ("Rust",None,include_bytes!("../assets/ui/rust.jpg")),
+            ];
+            for pair in options.chunks(2){
+                ui.horizontal(|ui|{
+                    for &(label,lang,bytes) in pair{
+                        let (b,q)=ui.allocate_exact_size(vec2((w-6.)*0.5,56.),if lang.is_some(){Sense::click()}else{Sense::hover()});
+                        let p=ui.painter();
+                        p.rect_filled(b,6.,if q.hovered()&&lang.is_some(){HOVER}else{RAISED});
+                        let icon=Rect::from_center_size(b.left_center()+vec2(23.,0.),Vec2::splat(33.));
+                        if !bytes.is_empty(){
+                            let id=Id::new(("lang",label));
+                            let im=ui.ctx().data(|d|d.get_temp::<TextureHandle>(id)).unwrap_or_else(||{
+                                let img=image::load_from_memory(bytes).unwrap().to_rgba8();
+                                let h=ui.ctx().load_texture(label,ColorImage::from_rgba_unmultiplied([img.width() as usize,img.height() as usize],&img),TextureOptions::LINEAR);
+                                ui.ctx().data_mut(|d|d.insert_temp(id,h.clone())); h
+                            });
+                            p.image(im.id(),icon,Rect::from_min_max(Pos2::ZERO,pos2(1.,1.)),if lang.is_some(){Color32::WHITE}else{Color32::GRAY});
+                        }else{p.text(icon.center(),Align2::CENTER_CENTER,"{}",bold(21.),RED);}
+                        p.text(b.left_center()+vec2(46.,-8.),Align2::LEFT_CENTER,label,bold(13.),if lang.is_some(){TEXT}else{DIM});
+                        p.text(b.left_center()+vec2(46.,10.),Align2::LEFT_CENTER,if lang.is_some(){"Select"}else{"Unavailable"},font(if w<325.{9.}else{11.}),DIM);
+                        if let Some(lang)=lang{if q.clicked(){out=Some(MenuAct::New(st,lang));cards.choosing=None;}}
+                    }
+                });
+            }
+            if ui.add_sized([w,32.],Button::new("Auto  /  Python + Rhai")).clicked(){out=Some(MenuAct::New(st,Language::Auto));cards.choosing=None;}
+        });
+        if cancel || response.should_close() {cards.choosing=None;}
     }
     ui.ctx().request_repaint();
     out

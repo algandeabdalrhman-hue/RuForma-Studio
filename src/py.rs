@@ -371,9 +371,18 @@ fn work(code:&str, scene:Scene)->R<Made>{
 
 #[cfg(any(target_os="android",test))]
 fn exchange(dir:&std::path::Path)->R<()>{
-    use std::{fs::File,io::{BufReader,BufWriter,Write}};
+    use std::{fs::File,io::BufReader};
     let (code,scene):(String,Scene)=serde_json::from_reader(BufReader::new(File::open(dir.join("in")).map_err(|e|e.to_string())?)).map_err(|e|e.to_string())?;
-    let response=interpret(&code,scene);
+    let _=std::fs::remove_file(dir.join("out"));
+    let phase=|s:&str|{let _=std::fs::write(dir.join("phase"),s);};
+    let response=interpret_inner(&code,scene,&phase,|r|write_output(dir,r));
+    if dir.join("out").is_file(){return Ok(());}
+    write_output(dir,&response)
+}
+
+#[cfg(any(target_os="android",test))]
+fn write_output(dir:&std::path::Path,response:&R<Output>)->R<()>{
+    use std::{fs::File,io::{BufWriter,Write}};
     let mut f=BufWriter::new(File::create(dir.join("partial")).map_err(|e|e.to_string())?);
     serde_json::to_writer(&mut f,&response).map_err(|e|e.to_string())?;
     f.flush().map_err(|e|e.to_string())?;
@@ -398,9 +407,14 @@ fn remote(code:&str,scene:&Scene)->R<Output>{
         serde_json::to_writer(&mut f,&(code,scene)).map_err(|e|e.to_string())?;
         f.flush().map_err(|e|e.to_string())?;
         drop(f);
-        if !crate::mobile::python_job(&dir) {
-            crate::files::report("Python worker stopped. Incomplete results discarded.");
-            return Err("Python worker stopped. Scene unchanged. Use build with smaller batches instead of repeating that script.".into());
+        let clean=crate::mobile::python_job(&dir);
+        if !dir.join("out").is_file() {
+            let phase=std::fs::read_to_string(dir.join("phase")).unwrap_or_else(|_|"service startup".into());
+            let msg=format!("Python stopped during {phase}. Scene unchanged. Use build with small batches or a shorter script.");
+            crate::files::report(&msg);
+            return Err(msg);
+        }
+        if !clean {crate::files::report("Worker exited after completing its output. Reading the committed result.");
         }
         let f=fs::File::open(dir.join("out")).map_err(|e|e.to_string())?;
         serde_json::from_reader::<_,R<Output>>(BufReader::new(f)).map_err(|e|e.to_string())?
@@ -409,7 +423,12 @@ fn remote(code:&str,scene:&Scene)->R<Output>{
     r
 }
 
+#[cfg(not(target_os="android"))]
 fn interpret(code:&str,scene:Scene)->R<Output>{
+    interpret_inner(code,scene,&|_|{},|_|Ok(()))
+}
+fn interpret_inner(code:&str,scene:Scene,phase:&dyn Fn(&str),commit:impl FnOnce(&R<Output>)->R<()>)->R<Output>{
+    phase("interpreter startup");
     if code.len() > 400_000 { return Err("the script is too long".into()); }
     DESK.with_borrow_mut(|d| *d = Desk { scene, ..Default::default() });
     let (stop, hears) = vm::signal::user_signal_channel();
@@ -418,6 +437,7 @@ fn interpret(code:&str,scene:Scene)->R<Output>{
     let b = vm::Interpreter::builder(Default::default());
     let m = _real::module_def(&b.ctx);
     let py = b.add_native_module(m).init_hook(move |vm| vm.set_user_signal_channel(hears)).build();
+    phase("module setup");
     let r = py.enter(|vm| {
         let run = |src: &str, name: &str, scope: &vm::scope::Scope| vm.run_string(scope.clone(), src, name);
         let base = vm.new_scope_with_builtins();
@@ -431,16 +451,24 @@ fn interpret(code:&str,scene:Scene)->R<Output>{
         let own = vm.new_scope_with_builtins();
         let _ = own.globals.set_item("__name__", vm.ctx.new_str("__main__").into(), vm);
         let _ = own.globals.set_item("bpy", base.globals.get_item("bpy", vm).map_err(|e| wrong(vm, e, ""))?, vm);
+        phase("script execution");
         run(code, "<script>", &own).map_err(|e| wrong(vm, e, code))?;
+        phase("model conversion");
         run("END()", "<real end>", &base).map_err(|e| wrong(vm, e, code))?;
         Ok::<_, String>(())
     });
-    drop(py);
     drop(done);
+    phase("writing result");
     let mut d = DESK.take();
-    if let Err(e) = r { let said = d.said.trim(); return Err(format!("The script stopped. Nothing was changed.\n{e}{}", if said.is_empty() { String::new() } else { format!("\nPrinted before that:\n{said}") })); }
-    let out = d.out.take().ok_or("the script ended before it was finished")?;
-    Ok(Output{out,kept:d.kept,thing:d.thing,said:d.said})
+    let response=r.and_then(|_|{
+        let out=d.out.take().ok_or("the script ended before it was finished")?;
+        Ok(Output{out,kept:d.kept,thing:d.thing,said:d.said})
+    }).map_err(|e|format!("The script stopped. Nothing was changed.\n{e}"));
+    // Commit only a complete END result before destroying the interpreter.
+    commit(&response)?;
+    phase("interpreter cleanup");
+    drop(py);
+    response
 }
 /// What went wrong and in which line, without the insides of RuForma Studio.
 fn wrong(vm: &VirtualMachine, e: PyBaseExceptionRef, code: &str) -> String {
@@ -535,6 +563,10 @@ mod t {
                 let m=finish(result,scene.objects.clone(),scene.sky).unwrap();
                 adopt(&mut scene,&m);
             }
+            std::fs::write(dir.join("in"),serde_json::to_vec(&("raise ValueError('bad mesh')",&scene)).unwrap()).unwrap();
+            exchange(&dir).unwrap();
+            let error=serde_json::from_slice::<R<Output>>(&std::fs::read(dir.join("out")).unwrap()).unwrap().err().unwrap();
+            assert!(error.contains("bad mesh"));
             assert_eq!(scene.objects.len(),2);
             assert_ne!(scene.objects[0].id,scene.objects[1].id);
             std::fs::remove_dir_all(dir).unwrap();

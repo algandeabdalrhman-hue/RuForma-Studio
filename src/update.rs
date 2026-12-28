@@ -26,20 +26,76 @@ fn ask() -> Result<State, String> {
     Ok(State::New(tag.to_string(), url.to_string()))
 }
 
+// Separate from the optional manual-check popup, so closing a popup never
+// dismisses a mandatory update. Check before opening a project or starting MCP.
 #[cfg(target_os="android")]
-pub(crate) fn startup(ctx:&Context) {
-    static ONCE:std::sync::Once=std::sync::Once::new();
-    ONCE.call_once(||{
-        let ctx=ctx.clone();
+static GATE:Mutex<State>=Mutex::new(State::Closed);
+
+#[cfg(any(test,target_os="android"))]
+fn redirect_version(location:&str)->Option<State>{
+    let tag=location.strip_prefix("https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/")?;
+    let v=tag.strip_prefix('v')?;
+    if v.split('.').count()!=3 || v.split('.').any(|n|n.parse::<u32>().is_err()){return None;}
+    Some(if numbers(v)>numbers(env!("CARGO_PKG_VERSION")){
+        State::New(tag.into(),format!("https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/{tag}/RuForma-Studio.apk"))
+    }else{State::Latest})
+}
+
+#[cfg(target_os="android")]
+fn required_check()->State{
+    // The public release redirect avoids sharing a GitHub API quota on mobile NAT.
+    let a=ureq::AgentBuilder::new().redirects(0).timeout(std::time::Duration::from_secs(8)).user_agent("RuFormaStudio").build();
+    if let Ok(r)=a.get("https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest").call(){
+        if let Some(s)=r.header("Location").and_then(redirect_version){return s;}
+    }
+    ask().unwrap_or_else(State::Failed)
+}
+
+#[cfg(target_os="android")]
+pub(crate) fn locked()->bool{!matches!(*GATE.lock().unwrap(),State::Latest)}
+
+#[cfg(target_os="android")]
+pub(crate) fn gate(ctx:&Context,loading:bool)->bool{
+    let mut lock=GATE.lock().unwrap();
+    if matches!(*lock,State::Closed){
+        *lock=State::Checking;
+        let wake=ctx.clone();
         std::thread::spawn(move||{
-            if let Ok(found @ State::New(..))=ask(){
-                let mut s=STATE.lock().unwrap();
-                if matches!(*s,State::Closed){*s=found;}
-                drop(s);
-                ctx.request_repaint();
-            }
+            let state=std::panic::catch_unwind(required_check).unwrap_or_else(|_|State::Failed("Version check interrupted".into()));
+            *GATE.lock().unwrap()=state;
+            wake.request_repaint();
         });
+    }
+    let state=lock.clone();
+    drop(lock);
+    if matches!(state,State::Latest) || (loading && matches!(state,State::Checking)){return false;}
+    CentralPanel::default().show(ctx,|_|{});
+    egui::Modal::new(Id::new("required-update")).show(ctx,|ui|{
+        ui.set_width((ctx.screen_rect().width()-54.).clamp(210.,365.));
+        match &state {
+            State::New(tag,url)=>{
+                ui.heading("Update required");
+                ui.label(format!("Install RuForma Studio {tag} to continue. Your saved projects stay on this device."));
+                if primary(ui,"Download update").clicked(){crate::mobile::ask(format!("update:{url}"));}
+            }
+            State::Failed(_)=>{
+                ui.heading("Check your connection");
+                ui.label("RuForma needs to verify the latest version before opening.");
+                if primary(ui,"Retry").clicked(){*GATE.lock().unwrap()=State::Closed;ctx.request_repaint();}
+            }
+            _=>{ui.spinner();ui.label("Checking for updates…");return;}
+        }
+        ui.hyperlink_to("Open releases in browser","https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest");
     });
+    true
+}
+
+#[test]
+fn studio_update_versions(){
+    let url="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/";
+    assert!(matches!(redirect_version(&format!("{url}v0.0.9")),Some(State::Latest)));
+    assert!(matches!(redirect_version(&format!("{url}v999.0.1")),Some(State::New(_,u)) if u.ends_with("/v999.0.1/RuForma-Studio.apk")));
+    assert!(redirect_version(&format!("{url}v1.2.3/other")).is_none());
 }
 
 pub(crate) fn check(ctx: &Context) {
@@ -49,6 +105,8 @@ pub(crate) fn check(ctx: &Context) {
         let found = ask().unwrap_or_else(State::Failed);
         let mut s = STATE.lock().unwrap();
         // Closed while still looking: stay closed.
+        #[cfg(target_os="android")]
+        if matches!(found,State::New(..)){*GATE.lock().unwrap()=found.clone();}
         if !matches!(*s, State::Closed) { *s = found; }
         drop(s);
         ctx.request_repaint();

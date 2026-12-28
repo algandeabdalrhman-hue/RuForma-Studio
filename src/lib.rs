@@ -61,7 +61,7 @@ const REST: f32 = 3600.0;
 const NO: &str = "The user turned this connection down in RuForma Studio. Don't try again unless they ask you to.";
 
 type BuildResult=Result<(Editor,String,Option<String>),String>;
-struct Building { id:String, from:String, revision:u64, python:bool, replace:bool, rx:Receiver<BuildResult> }
+struct Building { started:std::time::Instant, id:String, from:String, revision:u64, python:bool, replace:bool, rx:Receiver<BuildResult> }
 
 fn model_job(mut copy:Editor,tool:&str,args:&serde_json::Value,voxel:bool)->BuildResult {
     let before=if voxel {copy.scene.objects.iter().map(|o|(o.id,(o.mesh.clone(),o.mods.clone()))).collect()} else {std::collections::HashMap::new()};
@@ -90,6 +90,7 @@ fn model_job(mut copy:Editor,tool:&str,args:&serde_json::Value,voxel:bool)->Buil
 struct App {
     scenes_open:bool,
     download:Option<Receiver<Result<(PathBuf,String),String>>>,
+    last_build:String,
     building:Option<Building>,
     stage: Stage,
     t0: f64,
@@ -175,7 +176,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -184,7 +185,10 @@ impl App {
     fn rebind(mut self, ctx: &Context) -> Self { self.logo = Self::look(ctx); self.rd = None; self.step = 0; self.link = None; self.shot = None; self.media.forget(); self }
     /// Whether to keep working for the AI once the app is off the screen.
     #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
-    fn stays(&self) -> bool { self.set.link_on && !self.set.link_rest && self.stage != Stage::Loading }
+    fn stays(&self) -> bool {
+        #[cfg(target_os="android")]
+        if update::locked(){return false;}
+        self.set.link_on && !self.set.link_rest && self.stage != Stage::Loading }
     /// Runs a few times a second while the app is off the screen. Nothing here may touch the graphics chip. False once there is no reason to go on.
     #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     fn work(&mut self, ctx: &Context, now: f64) -> bool {
@@ -329,7 +333,7 @@ impl App {
         line(if s.artist.is_empty() { "Unknown artist" } else { &s.artist }, font(12.5), DIM, r.top() + 30.0);
         ctx.request_repaint();
     }
-    fn go(&mut self, s: Stage, now: f64) { self.view.stop_pad(); self.fullscreen=false; self.sheet=None; self.cards.clear(); self.view.guests.reset_view(); self.stage = s; self.t0 = now; }
+    fn go(&mut self, s: Stage, now: f64) { self.view.stop_pad(); self.fullscreen=false; self.sheet=None; self.cards.clear(); self.view.guests.reset_view(); self.last_build.clear(); self.stage = s; self.t0 = now; }
     fn start(&mut self, s: Start, now: f64) {
         self.ed = Editor::new(starter(s));
         self.ed.scene.sky.plain = self.cards.plain;
@@ -914,14 +918,20 @@ impl App {
         }
     }
     fn finish_build(&mut self,ctx:&Context) {
-        let Some(job)=self.building.take() else{return};
+        let Some(mut job)=self.building.take() else{return};
         let done=match job.rx.try_recv(){
             Ok(r)=>r,
-            Err(TryRecvError::Empty)=>{ self.building=Some(job); ctx.request_repaint_after(std::time::Duration::from_millis(40)); return; }
+            Err(TryRecvError::Empty)=>{
+                if !job.id.is_empty() && job.started.elapsed().as_secs()>=28 {
+                    self.reply(&job.id,true,"Still processing, not completed. Do not repeat this build. Poll get_scene in 5 seconds and inspect last_build.".into(),None);
+                    job.id.clear();
+                }
+                self.building=Some(job); ctx.request_repaint_after(std::time::Duration::from_millis(40)); return; }
             Err(_)=>Err("Build worker stopped. Scene unchanged.".into()),
         };
         if !self.set.link_on || !self.set.link_ok.contains(&job.from) || job.revision!=self.ed.revision || self.ed.modal.is_some() || self.stage!=Stage::Editor || self.ed.stroke.is_some() || self.ed.ride.is_some() {
-            self.reply(&job.id,false,"Editor or connection changed. Read get_scene before retrying.".into(),None);
+            self.last_build="Discarded because project or connection changed".into();
+            if !job.id.is_empty(){self.reply(&job.id,false,self.last_build.clone(),None);}
             self.held.clear();
             return;
         }
@@ -945,16 +955,21 @@ impl App {
                     self.ed.say("AI changed the scene");
                     self.ai_checkpoint();
                 }
-                self.reply(&job.id,true,t,i);
+                self.last_build="Completed".into();
+                if !job.id.is_empty(){self.reply(&job.id,true,t,i);}
             }
-            Err(e)=>{self.ed.err("AI build stopped. Scene unchanged."); self.reply(&job.id,false,e,None);}
+            Err(e)=>{
+                self.last_build=format!("Failed. {}",e.chars().take(500).collect::<String>());
+                self.ed.err("Build stopped. Open AI for details.");
+                if !job.id.is_empty(){self.reply(&job.id,false,e,None);}
+            }
         }
     }
     fn agent(&mut self, ctx: &Context, now: f64) {
         self.finish_build(ctx);
         if self.set.link_on && self.link.is_none() && !self.set.link_host.is_empty() { self.link = Some(link::Link::start(&self.set.link_host, &self.set.link_key, ctx.clone())); }
         if !self.set.link_on { self.link = None; self.knocks.clear(); self.held.clear(); }
-        if self.stage == Stage::Loading { return; }
+        if self.stage == Stage::Loading || self.cards.choosing.is_some() { return; }
         while let Some(q) = self.link.as_ref().and_then(|l| l.next()) {
             if !self.set.link_ok.contains(&q.from) && self.refused.0 == q.from && now - self.refused.1 < 20.0 { self.reply(&q.id, false, NO.into(), None); continue; }
             if !self.set.link_ok.contains(&q.from) && !self.knocks.iter().any(|k| k.0 == q.from) { self.knocks.truncate(4); self.knocks.push((q.from.clone(), now)); self.sound.play(Fx::Open, now); }
@@ -968,6 +983,15 @@ impl App {
                 if q.at.elapsed().as_secs() < 24 { self.held.push_back(q); ctx.request_repaint_after(std::time::Duration::from_secs(1)); }
                 else { self.reply(&q.id, false, "RuForma Studio is asking the user to approve this connection. Ask them to tap Approve in RuForma Studio, then try again. Nothing was changed.".into(), None); }
                 continue;
+            }
+            if q.tool=="get_scene" && (self.building.is_some() || !self.last_build.is_empty()) {
+                if let Ok(agent::Out::Text(t))=agent::run(&mut self.ed,"get_scene",&q.args){
+                    if let Ok(mut v)=serde_json::from_str::<serde_json::Value>(&t) {
+                        v["last_build"]=if self.building.is_some(){"Processing. Do not resubmit.".into()}else{self.last_build.clone().into()};
+                        self.reply(&q.id,true,v.to_string(),None);
+                        continue;
+                    }
+                }
             }
             if self.building.is_some() {
                 if q.at.elapsed().as_secs()<30 && self.held.len()<8 {self.held.push_back(q);}
@@ -993,6 +1017,7 @@ impl App {
                     continue;
                 }
                 let python=q.tool=="python";
+                self.last_build="Processing".into();
                 let replace=python && self.ed.script.1 && q.args["edit"].as_array().is_some_and(|a|!a.is_empty());
                 let voxel=self.set.voxel;
                 let copy=self.ed.build_copy(python);
@@ -1004,7 +1029,7 @@ impl App {
                     let _=tx.send(model_job(copy,&tool,&args,voxel));
                     redraw.request_repaint();
                 });
-                self.building=Some(Building{id,from:q.from,revision:self.ed.revision,python,replace,rx});
+                self.building=Some(Building{started:std::time::Instant::now(),id,from:q.from,revision:self.ed.revision,python,replace,rx});
                 ctx.request_repaint();
                 continue;
             }
@@ -1097,6 +1122,22 @@ impl App {
         Window::new(RichText::new("AI connections").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(true).max_height((ctx.screen_rect().height()-62.).max(130.)).open(&mut open).show(ctx, |ui| {
             ui.set_width((ctx.screen_rect().width() - 40.0).min(460.0));
             ui.add_space(4.0);
+            if self.stage==Stage::Editor {
+                ui.label(RichText::new("PROJECT LANGUAGE").font(bold(12.)).color(RED));
+                ui.horizontal_wrapped(|ui|{
+                    for lang in [scene::Language::Auto,scene::Language::Python,scene::Language::Rhai]{
+                        if ui.selectable_label(lang==self.ed.scene.language,lang.title()).clicked() && self.ed.scene.language!=lang{
+                            self.ed.push("Change language");
+                            self.ed.scene.language=lang;
+                        }
+                    }
+                });
+                ui.label("Auto accepts Python and Rhai. The build tool works in every project.");
+                if !self.last_build.is_empty(){
+                    ui.add(Label::new(format!("Last AI build · {}",self.last_build)).wrap());
+                    if self.last_build.starts_with("Failed") && ui.button("Copy build error").clicked(){ctx.copy_text(self.last_build.clone());}
+                }
+            }
             let form = Id::new("worker setup");
             let active = self.set.link_host != link::HOST;
             let (mut custom,mut address) = ctx.data(|d|d.get_temp::<(bool,String)>(form))
@@ -1195,6 +1236,13 @@ impl App {
     fn frame(&mut self, ctx: &Context, gl: &Arc<egui_glow::glow::Context>) {
         let now = ctx.input(|i| i.time);
         if self.t0 < 0.0 { self.t0 = now; }
+        #[cfg(target_os="android")]
+        if update::gate(ctx,self.stage==Stage::Loading){
+            self.sound.music(false);
+            self.link=None;
+            if self.ed.dirty && self.ed.modal.is_none() && self.stage==Stage::Editor {self.save(false);}
+            return;
+        }
         self.welcome();
         self.sound.music(!self.set.mute && !self.set.no_music && self.stage!=Stage::Editor && ctx.input(|i|i.focused));
         let toasts = self.ed.toast.last().map(|t| t.2);
@@ -1223,6 +1271,8 @@ impl App {
                 let logo = self.logo.id();
                 let mut fin = false;
                 full.show(ctx, |ui| fin = screens::loading(ui, logo, t, if ready { 1.0 } else { 0.4 }, self.set.intro_seen));
+                #[cfg(target_os="android")]
+                if update::locked(){return;}
                 if fin || skip {
                     if !self.set.intro_seen { self.set.intro_seen=true; self.set.save(); }
                     self.go(Stage::Menu, now);
@@ -1233,7 +1283,7 @@ impl App {
                 let mut a = None;
                 full.show(ctx, |ui| a = screens::menu(ui, self.logo.id(), t, &self.set.recent, &mut self.cards, &self.rd));
                 match a {
-                    Some(MenuAct::New(s)) => self.start(s, now),
+                    Some(MenuAct::New(s,language)) => {self.start(s, now); self.ed.scene.language=language;},
                     Some(MenuAct::Open) => self.run(C::Open, ctx, now),
                     Some(MenuAct::Import) => self.run(C::Import, ctx, now),
                     Some(MenuAct::Recent(p)) => self.open(Path::new(&p), now),
@@ -1257,8 +1307,7 @@ impl App {
         if self.stage != Stage::Loading { self.about_window(ctx); update::window(ctx); }
         if self.stage!=Stage::Loading {
             if !self.fullscreen { presence::draw(ctx,if self.stage==Stage::Editor {Some(self.view_rect)} else {None}); }
-            #[cfg(target_os="android")]
-            update::startup(ctx);
+
         }
         self.music_window(ctx);
         if let Some(rx)=self.download.take(){
@@ -1334,6 +1383,21 @@ mod away {
     use tungstenite::Message;
     /// Stands in for the server and an AI that builds and looks while the app is off the screen.
     #[test]
+    fn studio_language_and_python_build(){
+        let mut s=Scene::default();
+        s.language=scene::Language::Python;
+        let py=serde_json::json!({"code":"import bpy\nbpy.ops.mesh.primitive_cube_add(location=(1,2,3))","look":false});
+        let (ed,_,_)=model_job(Editor::new(s),"python",&py,false).unwrap();
+        assert_eq!(ed.scene.objects.len(),1);
+        let mut saved:Scene=serde_json::from_slice(&serde_json::to_vec(&ed.scene).unwrap()).unwrap();
+        assert_eq!(saved.language,scene::Language::Python);
+        assert!(!saved.language.permits("script"));
+        assert!(saved.language.permits("build"));
+        saved.language=scene::Language::Rhai;
+        assert!(model_job(Editor::new(saved),"python",&py,false).is_err());
+        assert_eq!(serde_json::from_str::<Scene>(r#"{"objects":[]}"#).unwrap().language,scene::Language::Auto);
+    }
+    #[test]
     fn studio_failed_and_stale_jobs(){
         let ctx=Context::default();
         let mut a=App::new(&ctx,vec![],true);
@@ -1342,7 +1406,7 @@ mod away {
         let before=a.ed.scene.objects.len();
         for fail in [true,false] {
             let (tx,rx)=channel();
-            a.building=Some(Building{id:"job".into(),from:"Test".into(),revision:a.ed.revision,python:true,replace:false,rx});
+            a.building=Some(Building{started:std::time::Instant::now(),id:"job".into(),from:"Test".into(),revision:a.ed.revision,python:true,replace:false,rx});
             if !fail {
                 let mut other=Editor::new(Scene::default());
                 other.dirty=true;

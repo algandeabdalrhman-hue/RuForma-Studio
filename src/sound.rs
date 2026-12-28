@@ -29,6 +29,18 @@ impl Track {
         let src = MediaSourceStream::new(Box::new(std::fs::File::open(p).ok()?), Default::default());
         Self::decode(hint,src)
     }
+    fn effect(f:Fx)->Option<Vec<f32>> {
+        let bytes:&[u8]=match f {
+            Fx::Click=>include_bytes!("../assets/ui/click.mp3"),
+            Fx::Done=>include_bytes!("../assets/ui/success.mp3"),
+            Fx::Error=>include_bytes!("../assets/ui/fail.mp3"),
+            _=>return None,
+        };
+        let mut hint=Hint::new(); hint.with_extension("mp3");
+        let t=Self::decode(hint,MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)),Default::default()))?;
+        if t.ch!=1 || t.rate!=RATE {return None;}
+        Some(t.map(|s|(s*0.62).clamp(-1.,1.)).collect())
+    }
     fn phoenix() -> Option<Track> {
         let mut hint=Hint::new();hint.with_extension("mp3");
         let bytes: &[u8]=include_bytes!("../assets/phoenix.mp3");
@@ -90,7 +102,7 @@ impl Sound {
             use Fx::*;
             // No audio device: end quietly, and later sends are ignored.
             let Ok((_out, h)) = rodio::OutputStream::try_default() else { return };
-            let bank: Vec<(Fx, Vec<f32>)> = [Tick, Click, Toggle, Open, Done, Error, Boot].map(|f| (f, synth(f))).into();
+            let bank: Vec<(Fx, Vec<f32>)> = [Tick, Click, Toggle, Open, Done, Error, Boot].map(|f| (f, Track::effect(f).unwrap_or_else(||synth(f)))).into();
             let mut started=false;
             let mut tones: Vec<rodio::Sink> = vec![];
             let (mut sink, mut vol, mut on): (Option<rodio::Sink>, f32, bool) = (None, 0.0, false);
@@ -261,6 +273,13 @@ pub fn song() -> Vec<f32> {
 #[cfg(test)]
 mod t {
     use super::*;
+    #[test]
+    fn studio_ui_audio(){
+        for f in [Fx::Click,Fx::Done,Fx::Error] {
+            let samples=Track::effect(f).unwrap();
+            assert!(samples.len()>2500 && samples.iter().take(6600).any(|v|v.abs()>0.005));
+        }
+    }
     #[test]
     fn sounds_are_audible_and_clean() {
         for f in [Fx::Tick, Fx::Click, Fx::Toggle, Fx::Open, Fx::Done, Fx::Error, Fx::Boot] {
