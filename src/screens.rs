@@ -36,7 +36,7 @@ impl V for Mesh { fn colored_vertex_tex(&mut self, pos: Pos2, uv: Pos2, color: C
 fn backdrop(ui: &Ui, tint: Color32) -> Rect {
     let id = Id::new("backdrop");
     let tex = ui.ctx().data(|d| d.get_temp::<TextureHandle>(id)).unwrap_or_else(|| {
-        let im = image::load_from_memory(include_bytes!("../assets/bg.jpg")).unwrap().to_rgba8();
+        let im = image::load_from_memory(include_bytes!("../assets/bg.jpg")).unwrap().thumbnail(1536, 1536).into_rgba8();
         let t = ui.ctx().load_texture("backdrop", ColorImage::from_rgba_unmultiplied([im.width() as usize, im.height() as usize], &im), TextureOptions::LINEAR);
         ui.ctx().data_mut(|d| d.insert_temp(id, t.clone()));
         t
@@ -46,7 +46,7 @@ fn backdrop(ui: &Ui, tint: Color32) -> Rect {
     // Fill the screen, but never so far that a tall phone cuts off the name.
     let w = r.width().max(r.height() * aspect).min(r.width() / 0.74);
     let h = w / aspect;
-    let x = (r.center().x - w * 0.536).clamp(r.right() - w, r.left());
+    let x = (r.center().x - w * 0.536).clamp((r.right() - w).min(r.left()), r.left());
     let y = r.top() - (h - r.height()).max(0.0) * 0.5;
     let to = Rect::from_min_size(pos2(x, y), vec2(w, h));
     ui.painter().image(tex.id(), to, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), tint);

@@ -59,7 +59,10 @@ public final class MainActivity extends Activity {
         screen.queueEvent(Core::pause);
         screen.onPause();
         away = stay;
-        if (away) { startForegroundService(new Intent(this, Stay.class)); hands.postDelayed(work, 250); }
+        if (away) {
+            try { startForegroundService(new Intent(this, Stay.class)); hands.postDelayed(work, 250); }
+            catch (IllegalStateException | SecurityException denied) { away = false; say("Background work paused by Android."); }
+        }
         super.onPause();
     }
     @Override protected void onResume() { super.onResume(); rest(); screen.onResume(); }
@@ -87,6 +90,7 @@ public final class MainActivity extends Activity {
                 case "copy": ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("RuForma Studio", v)); break;
                 case "update": downloadUpdate(v); break;
                 case "url": startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(v))); break;
+                case "renderError": say("Drawing stopped after repeated errors. Tap to retry."); break;
                 case "home": moveTaskToBack(true); break;
             }
         } catch (ActivityNotFoundException e) { say("This phone has no app for that"); }

@@ -9,7 +9,7 @@ use std::{cell::RefCell, ffi::c_void, path::PathBuf, sync::{Arc, Mutex}, time::I
 static ASKS: Mutex<Vec<String>> = Mutex::new(vec![]);
 pub fn ask(s: String) { ASKS.lock().unwrap().push(s); }
 
-struct Host { ctx: Context, painter: egui_glow::Painter, gl: Arc<glow::Context>, app: App, events: Vec<Event>, finger: Option<u64>, cursor: Option<Pos2>, offset: bool, t0: Instant, size: [f32; 2], scale: f32, inset: [f32; 4], shot: bool }
+struct Host { ctx: Context, painter: egui_glow::Painter, gl: Arc<glow::Context>, app: App, events: Vec<Event>, finger: Option<u64>, failures: u8, t0: Instant, size: [f32; 2], scale: f32, inset: [f32; 4], shot: bool }
 thread_local! { static HOST: RefCell<Option<Host>> = const { RefCell::new(None) }; }
 fn with<R: Default>(f: impl FnOnce(&mut Host) -> R) -> R { HOST.with(|h| h.borrow_mut().as_mut().map(f).unwrap_or_default()) }
 
@@ -28,7 +28,7 @@ fn start(load: impl FnMut(&str) -> *const c_void) {
         let old = h.take();
         let (t0, size, scale, inset) = old.as_ref().map_or((Instant::now(), [1.0; 2], 1.0, [0.0; 4]), |o| (o.t0, o.size, o.scale, o.inset));
         let app = match old { Some(o) => o.app.rebind(&ctx), None => App::new(&ctx, vec![], false) };
-        *h = Some(Host { ctx, painter, gl, app, events: vec![], finger: None, cursor: None, offset: false, t0, size, scale, inset, shot: false });
+        *h = Some(Host { ctx, painter, gl, app, events: vec![], finger: None, failures: 0, t0, size, scale, inset, shot: false });
     });
 }
 /// Pixels, pixels per point, and the edges covered by bars, notches and the keyboard: left, top, right, bottom.
@@ -50,31 +50,24 @@ fn resize(w: f32, h: f32, scale: f32, mut inset: [f32; 4]) {
 /// Phase: 0 down, 1 move, 2 up, 3 cancelled. The first finger also acts as the mouse.
 fn touch(phase: i32, id: u64, x: f32, y: f32) {
     with(|a| {
+        if a.failures >= 3 {
+            if phase == 0 { a.failures = 0; a.events.clear(); a.finger = None; }
+            return;
+        }
         let physical = pos2(x, y) / a.scale;
         let phase = [TouchPhase::Start, TouchPhase::Move, TouchPhase::End, TouchPhase::Cancel][phase.clamp(0, 3) as usize];
         if a.app.stage == crate::Stage::Editor && a.app.view.pad_event(id, phase, physical) {
             a.ctx.request_repaint();
             return;
         }
-        if phase == TouchPhase::Start && a.finger.is_none() {
-            let r = a.app.view_rect;
-            // Leave joystick and axis widget direct, and offset scene interactions only.
-            a.offset = crate::is_phone(&a.ctx) && r.contains(physical)
-                && physical.distance(r.left_bottom() + vec2(76.0, -76.0)) > 85.0
-                && physical.distance(r.right_top() + vec2(-60.0, 60.0)) > 65.0;
-        }
-        let pos = if a.offset && (a.finger == Some(id) || a.finger.is_none()) {
-            let r = a.app.view_rect;
-            pos2((physical.x + 24.0).clamp(r.left(), r.right()), (physical.y - 34.0).clamp(r.top(), r.bottom()))
-        } else { physical };
-        if a.offset && (a.finger == Some(id) || a.finger.is_none()) { a.cursor = Some(pos); }
+        let pos = physical;
         a.events.push(Event::Touch { device_id: TouchDeviceId(0), id: TouchId(id), phase, pos: physical, force: None });
         let press = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
         match phase {
             TouchPhase::Start if a.finger.is_none() => { a.finger = Some(id); a.events.extend([Event::PointerMoved(pos), press(true)]); }
             TouchPhase::Move if a.finger == Some(id) => a.events.push(Event::PointerMoved(pos)),
-            TouchPhase::End if a.finger == Some(id) => { a.finger = None; a.offset = false; a.cursor = None; a.events.extend([press(false), Event::PointerGone]); }
-            TouchPhase::Cancel if a.finger == Some(id) => { a.finger = None; a.offset = false; a.cursor = None; /* Let go somewhere harmless, or the press would last forever. */ a.events.extend([Event::PointerMoved(pos2(-1e4, -1e4)), Event::PointerButton { pos: pos2(-1e4, -1e4), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }, Event::PointerGone]); }
+            TouchPhase::End if a.finger == Some(id) => { a.finger = None; a.events.extend([press(false), Event::PointerGone]); }
+            TouchPhase::Cancel if a.finger == Some(id) => { a.finger = None; /* Let go somewhere harmless, or the press would last forever. */ a.events.extend([Event::PointerMoved(pos2(-1e4, -1e4)), Event::PointerButton { pos: pos2(-1e4, -1e4), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }, Event::PointerGone]); }
             _ => {}
         }
     })
@@ -89,7 +82,7 @@ fn key(k: i32) {
     })
 }
 fn picked(kind: &str, p: PathBuf) { files::chosen(match kind { "open" => Pick::Open, "image" => Pick::Image, "song" => Pick::Song, "reference" => Pick::Reference, _ => Pick::Import }, p); }
-fn pause() { with(|a| { a.app.view.stop_pad(); a.app.pause(); }) }
+fn pause() { with(|a| { a.app.view.stop_pad(); if let Some(id) = a.finger.take() { let pos = pos2(-1e4, -1e4); a.events.extend([Event::Touch { device_id: TouchDeviceId(0), id: TouchId(id), phase: TouchPhase::Cancel, pos, force: None }, Event::PointerMoved(pos), Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }, Event::PointerGone]); } a.app.pause(); }) }
 /// Called a few times a second while off the screen. False when the shell may let the app sleep.
 fn work() -> bool {
     // A mistake while building must not take the open project down with it. The hook above has already noted it.
@@ -98,23 +91,47 @@ fn work() -> bool {
 
 /// Draws a frame. Returns milliseconds until the next one is due, plus 1024 while a text field wants the keyboard, plus 2048 while an AI may go on building off the screen.
 fn frame() -> i32 {
+    // An unwind across JNI aborts the process. Keep the editor and reset transient UI state.
+    std::panic::catch_unwind(|| {
+        if with(|a| a.failures >= 3) { return 250; }
+        let wait = draw_frame();
+        with(|a| a.failures = 0);
+        wait
+    }).unwrap_or_else(|_| {
+        std::panic::catch_unwind(|| with(|a| {
+            a.failures += 1;
+            if a.failures >= 3 { ask("renderError".into()); return; }
+            a.finger = None;
+            a.events.clear();
+            a.shot = false;
+            a.app.view.stop_pad();
+            a.app.sheet = None;
+            if a.failures > 1 || a.app.rd.as_ref().is_some_and(|r| r.is_poisoned()) {
+                a.app.rd = None;
+                a.app.step = 1000;
+            }
+            a.ctx = Context::default();
+            a.app.logo = App::look(&a.ctx);
+            a.app.media.forget();
+            a.app.link = None;
+            a.app.shot = None;
+            a.app.ed.toast.push(("Drawing failed. Save your project and copy the problem report.".into(), true, a.t0.elapsed().as_secs_f64()));
+        })).ok();
+        100
+    })
+}
+fn draw_frame() -> i32 {
     with(|a| {
         let s = a.scale;
         let rect = Rect::from_min_max(pos2(a.inset[0], a.inset[1]) / s, pos2(a.size[0] - a.inset[2], a.size[1] - a.inset[3]) / s);
+        if !(rect.width() >= 32.0 && rect.height() >= 32.0) { return 100; }
         let mut raw = RawInput { screen_rect: Some(rect), time: Some(a.t0.elapsed().as_secs_f64()), max_texture_side: Some(a.painter.max_texture_side().min(2048)), focused: true, events: std::mem::take(&mut a.events), ..Default::default() };
         let v = raw.viewports.entry(ViewportId::ROOT).or_default();
         v.native_pixels_per_point = Some(s);
         v.focused = Some(true);
         a.app.keys(&a.ctx, &mut raw);
         let (app, gl) = (&mut a.app, a.gl.clone());
-        let cursor = a.cursor;
-        let out = a.ctx.run(raw, |ctx| {
-            app.frame(ctx, &gl);
-            if let Some(c) = cursor {
-                let p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("touch cursor")));
-                p.add(Shape::convex_polygon(vec![c, c + vec2(0.0, 19.0), c + vec2(5.0, 13.0), c + vec2(12.0, 13.0)], Color32::WHITE, Stroke::new(1.5, Color32::BLACK)));
-            }
-        });
+        let out = a.ctx.run(raw, |ctx| app.frame(ctx, &gl));
         let px = [a.size[0] as u32, a.size[1] as u32];
         let shapes = a.ctx.tessellate(out.shapes, out.pixels_per_point);
         a.painter.clear(px, [0.0, 0.0, 0.0, 1.0]);

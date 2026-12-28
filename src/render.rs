@@ -106,7 +106,7 @@ pub struct Renderer {
     sun_mat: Mat4,
     sun_r: f32,
 }
-const SUN_PX: i32 = 2048;
+const SUN_PX: i32 = if crate::MOBILE { 1024 } else { 2048 };
 /// Our own antialiased target, so the window itself needs no special pixel format.
 struct Ms { fb: glow::Framebuffer, col: glow::Renderbuffer, dep: glow::Renderbuffer, rfb: glow::Framebuffer, tex: glow::Texture, w: i32, h: i32 }
 
@@ -114,7 +114,7 @@ struct Ms { fb: glow::Framebuffer, col: glow::Renderbuffer, dep: glow::Renderbuf
 const LIGHT: &str = "vec3 film(vec3 x){ x=max(x,vec3(0.)); return pow(clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.),vec3(1./2.2)); }
 uniform vec3 sund, sunc, ambu, ambd; uniform highp sampler2DShadow sm; uniform mat4 smat; uniform bool sh; uniform float soff; uniform int nl; uniform vec4 lp[8], lc[8]; uniform vec3 ld[8];
 float shade(vec3 p, vec3 n){ if(!sh) return 1.; vec3 c=(smat*vec4(p+n*soff,1.)).xyz*.5+.5; if(c.x<0.||c.y<0.||c.x>1.||c.y>1.||c.z<0.) return 1.; if(c.z>1.) return 1.; c.z=min(c.z,.9995)-.00025;
-  float s=0.; for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) s+=texture(sm,vec3(c.xy+vec2(x,y)*1.65/2048.,c.z)); return s/9.; }
+  float s=0.; for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) s+=texture(sm,vec3(c.xy+vec2(x,y)*1.65/float(textureSize(sm,0).x),c.z)); return s/9.; }
 vec3 lamps(vec3 p, vec3 n){ vec3 c=vec3(0.); for(int i=0;i<nl;i++){ vec3 d=lp[i].xyz-p; float q=dot(d,d)/(lp[i].w*lp[i].w); if(q>=1.) continue; d=normalize(d); float k=(1.-q)*(1.-q)*max(dot(n,d),0.); if(lc[i].w>-1.5) k*=smoothstep(lc[i].w,mix(lc[i].w,1.,.25),dot(-d,ld[i])); c+=lc[i].rgb*k; } return c; }
 vec3 amb(vec3 n){ return mix(ambd,ambu,n.z*.5+.5); }
 ";
@@ -142,13 +142,19 @@ const PLATE_V: &str = "uniform mat4 vp; out vec3 wp; void main(){ vec2 q=vec2((g
 const PLATE_F: &str = "in vec3 wp; uniform vec3 eye, low; uniform float fog; out vec4 o;
 void main(){
   vec3 n=vec3(0.,0.,1.);
+  // Seamless cast concrete. Fade the fine aggregate before it aliases.
   vec2 q=wp.xy;
   float footprint=max(length(dFdx(q)),length(dFdy(q)));
-  float drift=sin(q.x*.29+q.y*.18+sin(q.y*.46))*sin(q.y*.21);
-  float ripple=sin(q.y*15.+q.x*3.+1.8*sin(q.x*1.7)+drift*3.)*(1.-smoothstep(.018,.17,footprint));
-  float grain=fract(sin(dot(floor(q*62.),vec2(12.9898,78.233)))*43758.5453)-.5;
-  vec3 albedo=mix(vec3(.56,.32,.13),vec3(.88,.64,.34),.55+.22*drift+.065*ripple+.12*grain*(1.-smoothstep(.005,.03,footprint)));
-  vec3 c=albedo*(amb(n)+sunc*max(sund.z,0.)*shade(wp,n)+lamps(wp,n));
+  vec2 cell=floor(q*72.);
+  vec3 hash3=fract(cell.xyx*vec3(.1031,.1030,.0973));
+  hash3+=dot(hash3,hash3.yzx+33.33);
+  float grit=(fract((hash3.x+hash3.y)*hash3.z)-.5)*(1.-smoothstep(.004,.023,footprint));
+  float cloud=sin(q.x*.73+sin(q.y*1.05))*sin(q.y*.42-q.x*.27);
+  vec3 albedo=vec3(.32,.33,.345)*(1.+.035*cloud+.12*grit);
+  float sun=shade(wp,n);
+  vec3 v=(eye-wp)/max(length(eye-wp),.001);
+  float sheen=pow(max(dot(reflect(-sund,n),v),0.),10.);
+  vec3 c=albedo*(amb(n)+sunc*max(sund.z,0.)*sun+lamps(wp,n))+.045*sheen*sun*sunc;
   float d=length(wp-eye)/fog; c=mix(c,low,1.-exp(-d*d)); o=vec4(film(c),1.); }";
 const LIT_V: &str = "layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 uv; layout(location=3) in float mk;
 uniform mat4 vp, model; uniform mat3 nm; out vec3 wp, wn; out vec2 vuv; out float vmk;
@@ -157,15 +163,14 @@ const LIT_F: &str = "in vec3 wp, wn; in vec2 vuv; in float vmk; out vec4 o;
 uniform vec3 eye, right, up, fwd; uniform vec4 color; uniform vec3 mre; uniform int mode; uniform bool has_tex, checker, ortho; uniform sampler2D tex; uniform float alpha;
 uniform vec3 top, low;
 uniform bool floor_on;
-// What a surface mirrors: the sky with soft clouds and the glare around the sun above, sunlit sand below.
+// What a surface mirrors: the sky with soft clouds and the glare around the sun above, matte concrete below.
 vec3 env(vec3 p, vec3 d, float r, float s){
   float up=max(d.z,0.), g=(1.-r)*(1.-r); vec3 c=mix(low,top,pow(up,.55));
   vec2 q=d.xy/(up+.22); float n=sin(q.x*1.7+sin(q.y*1.3)*1.2)*sin(q.y*2.1+sin(q.x*.9+1.)*1.4);
   c=mix(c,ambu*1.1+sunc*.75,smoothstep(.05,.75,n)*smoothstep(.03,.3,up)*.6*g);
   vec3 f=ambd;
-  if(floor_on){ float t=max(p.z,0.)/max(-d.z,1e-3); vec2 h=p.xy+d.xy*t;
-    float drift=sin(h.x*.29+h.y*.18+sin(h.y*.46))*sin(h.y*.21);
-    f=mix(vec3(.56,.32,.13),vec3(.88,.64,.34),.55+.22*drift*(1.-r))*(ambu+sunc*max(sund.z,0.)*.8)*(1.-.55*exp(-t*1.4)); f=mix(low,f,exp(-t*.02)); }
+  if(floor_on){ float t=max(p.z,0.)/max(-d.z,1e-3);
+    f=vec3(.32,.33,.345)*(ambu+sunc*max(sund.z,0.)*.8)*(1.-.55*exp(-t*1.4)); f=mix(low,f,exp(-t*.02)); }
   c=mix(f,c,smoothstep(-.02-r*.6,.02+r*.6,d.z)); c=mix(c,amb(d),r*r);
   float a=max(dot(d,sund),0.); return c+sunc*(s*pow(a,mix(900.,4.,sqrt(r)))*mix(9.,.35,sqrt(r))+pow(a,10.)*.5*g*smoothstep(-.1,.1,d.z)); }
 void main(){
@@ -268,11 +273,12 @@ impl Renderer {
                 for t in o.mats.iter().filter_map(|m| m.tex.as_ref()) {
                     self.tex.entry(t.id).or_insert_with(|| {
                         let im = image::load_from_memory(&t.bytes).ok()?;
-                        let im = if im.width().max(im.height()) > 2048 { im.thumbnail(2048, 2048) } else { im }.to_rgba8();
+                        let limit = if crate::MOBILE { 1024 } else { 2048 };
+                        let mut im = if im.width().max(im.height()) > limit { im.thumbnail(limit, limit) } else { im }.into_rgba8();
                         let id = gl.create_texture().ok()?;
                         gl.bind_texture(glow::TEXTURE_2D, Some(id));
                         // Row 0 is V=0 at the bottom.
-                        let im = image::imageops::flip_vertical(&im);
+                        image::imageops::flip_vertical_in_place(&mut im);
                         gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, im.width() as i32, im.height() as i32, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(&im)));
                         gl.generate_mipmap(glow::TEXTURE_2D);
                         // The strips of a coat's colors must not run together from afar.
