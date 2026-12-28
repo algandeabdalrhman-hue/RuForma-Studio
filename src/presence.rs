@@ -8,7 +8,9 @@ static RESULT: Mutex<Option<Status>>=Mutex::new(None);
 static NEXT: Mutex<Option<Instant>>=Mutex::new(None);
 static SESSION: OnceLock<String>=OnceLock::new();
 
-pub fn draw(ctx:&Context, view:Option<Rect>) {
+pub fn busy() -> bool { RESULT.lock().unwrap().as_ref().is_some_and(|s|s.busy) }
+
+pub fn draw(ctx:&Context, view:Option<Rect>, monitored:bool) {
     let mut next=NEXT.lock().unwrap();
     if ctx.input(|i| i.focused) && next.is_none_or(|t|Instant::now()>=t) {
         *next=Some(Instant::now()+Duration::from_secs(120));
@@ -34,7 +36,7 @@ pub fn draw(ctx:&Context, view:Option<Rect>) {
     p.text(b.right_center()-vec2(9.,0.),Align2::RIGHT_CENTER,label,crate::theme::font(12.),Color32::WHITE);
     let Some(s)=state else{return;};
     let id=Id::new("traffic dismissed");
-    if !s.busy && s.notice.is_empty(){ctx.data_mut(|d|d.remove::<String>(id));return;}
+    if (!s.busy || monitored) && s.notice.is_empty(){ctx.data_mut(|d|d.remove::<String>(id));return;}
     let msg=if s.notice.is_empty(){"High traffic. AI requests may take longer.".to_string()}else{s.notice};
     if ctx.data(|d|d.get_temp::<String>(id)).as_ref()==Some(&msg){return;}
     let mut show=true;

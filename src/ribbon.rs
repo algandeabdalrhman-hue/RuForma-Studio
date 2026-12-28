@@ -109,12 +109,11 @@ impl App {
             2 => vec![Cmd(C::ShadeM,"Material"),Cmd(C::Panel,"Properties"),Cmd(C::UvWin,"UV layout"),Cmd(C::Checker,"Checker"),Cmd(C::Tab,"Edit"),Sep,Cmd(C::UvSmart,"Unwrap"),Cmd(C::UvBox,"Box UV"),Cmd(C::UvCyl,"Cylinder"),Cmd(C::UvSphere,"Sphere"),Cmd(C::UvView,"Project")],
             3 => vec![Cmd(C::Import,"Model"),Cmd(C::AddRef,"Reference"),Cmd(C::Open,"Project"),Cmd(C::Sfx,"Audio"),Sep,Cmd(C::Link,"AI link"),Cmd(C::SaveAs,"Save as"),Cmd(C::Export,"Export")],
             4 => vec![Cmd(C::Panel,"Panels"),Cmd(C::All,"Select all"),Cmd(C::None,"Clear"),Cmd(C::Hide,"Hide"),Cmd(C::Unhide,"Reveal"),Sep,Cmd(C::Join,"Join"),Cmd(C::SepLoose,"Separate"),Cmd(C::Dup,"Duplicate"),Cmd(C::Delete,"Delete"),Cmd(C::FrameAll,"Frame all")],
-            _ => match if self.ed.vfx {4} else {match self.ed.mode {Mode::Edit=>2,Mode::Sculpt=>3,_=>0}} {
-            0 => vec![Cmd(C::AddMenu,"Add"), Cmd(C::Dup,"Duplicate"), Cmd(C::Delete,"Delete"), Sep, Cmd(C::Join,"Join"), Cmd(C::SepLoose,"Separate"), Cmd(C::Apply,"Apply"), Sep, Cmd(C::Vfx,"VFX"), Cmd(C::FrameAll,"Frame all")],
+            _ => match (match self.ed.mode {Mode::Edit=>2,Mode::Sculpt=>3,_=>0}) {
+            0 => vec![Cmd(C::AddMenu,"Add"), Cmd(C::Dup,"Duplicate"), Cmd(C::Delete,"Delete"), Sep, Cmd(C::Join,"Join"), Cmd(C::SepLoose,"Separate"), Cmd(C::Apply,"Apply"), Sep, Cmd(C::Vfx,"VFX · In progress"), Cmd(C::FrameAll,"Frame all")],
             1 => vec![Cmd(C::Join, "Join"), Cmd(C::SepLoose, "Separate"), Cmd(C::Smooth, "Smooth"), Cmd(C::Flat, "Flat"), Sep, Cmd(C::Union, "Union"), Cmd(C::Sub, "Subtract"), Cmd(C::Inter, "Intersect"), Sep, Cmd(C::ApplyMods, "Apply"), Cmd(C::OriginCenter, "Center")],
             2 => vec![Cmd(C::SV, "Points"), Cmd(C::SE, "Edges"), Cmd(C::SF, "Faces"), Sep, Cmd(C::Extrude, "Extrude"), Cmd(C::Inset, "Inset"), Cmd(C::Bevel, "Bevel"), Cmd(C::Loop, "Loop cut"), Cmd(C::Knife, "Knife"), Cmd(C::Subdivide, "Divide"), Cmd(C::Bridge, "Bridge"), Cmd(C::Fill, "Fill"), Cmd(C::MergeC, "Merge"), Cmd(C::FlipN, "Flip")],
             3 => vec![Cmd(C::Remesh, "Remesh"), Cmd(C::Smooth, "Smooth"), Cmd(C::Flat, "Flat")],
-            4 => vec![Cmd(C::AddMenu, "Add"), Cmd(C::FxPlay, "Play"), Cmd(C::ObjMode, "Object")],
             5 => vec![Cmd(C::AddKey, "Key"), Cmd(C::Attach, "Attach"), Cmd(C::Detach, "Detach"), Cmd(C::Record, "Record")],
             _ => vec![Cmd(C::Front, "Front"), Cmd(C::Right, "Right"), Cmd(C::Top, "Top"), Cmd(C::FrameSel, "Focus"), Cmd(C::FrameAll, "All"), Sep, Cmd(C::Ortho, "Ortho"), Cmd(C::Xray, "X-ray"), Cmd(C::Wire, "Wires"), Sep, Cmd(C::ObjMode, "Object"), Cmd(C::Panel, "Panels")],
         }};
@@ -144,6 +143,7 @@ impl App {
                 for item in items {
                     let (glyph_, name, on) = match item {
                         Sep => { ui.add(Separator::default().vertical().spacing(10.0)); continue; }
+                        Cmd(C::Vfx, label) => { ui.add_enabled(false, Button::new(RichText::new(label).font(font(12.5))).min_size(vec2(0.,h-2.))).on_disabled_hover_text("AI only · Ask your connected AI to create effects."); continue; }
                         Cmd(c, name) => (cmds::table().iter().find(|x| x.c == c).map_or(ph::DOT_OUTLINE, |x| x.icon), name, !matches!(c, C::Panel) && self.live(c)),
                     };
                     let w=34.0+ui.painter().layout_no_wrap(name.into(),font(12.5),TEXT).size().x;

@@ -1136,7 +1136,7 @@ mod t {
         for bad in [json!({ "op": "outline", "points": [[0, 0], [1, 1], [1, 0], [0, 1]] }), json!({ "op": "lathe", "points": [[-1, 0], [1, 1]] }), json!({ "op": "pipe", "vertices": [[0, 0, 0]] })] { assert!(go(&mut e, json!([bad])).is_err()); }
     }
     #[test]
-    fn effects_can_be_made_and_tuned() {
+    fn studio_effects_can_be_made_and_tuned() {
         let mut e = Editor::new(Scene::default());
         go(&mut e, json!([
             { "op": "effect", "preset": "Fire", "name": "Torch", "position": [0, 0, 2], "scale": 0.5, "layers": [{ "name": "Smoke", "remove": true }, { "name": "flames", "rate": 90, "colors": ["#80FFFF", "#2080FF", "#1020A0"] }] },

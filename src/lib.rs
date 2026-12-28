@@ -1,5 +1,5 @@
 #![allow(clippy::too_many_arguments, float_literal_f32_fallback)]
-mod donate; mod blocks; mod scenes; mod visitors; mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
+mod health; mod donate; mod blocks; mod scenes; mod visitors; mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
 mod ribbon; mod update; mod about; mod sfx; mod skin; mod drive; mod motor; mod rig; mod clips; mod tex; mod forge; mod craft; mod media; mod video; #[rustfmt::skip] mod aac_tables; mod sculpt; #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] mod soft; mod sound; mod theme; mod timeline; mod vfx; mod viewport;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile;
@@ -106,6 +106,7 @@ fn model_job(mut copy:Editor,tool:&str,args:&serde_json::Value,voxel:bool)->Buil
 }
 
 struct App {
+    health: health::Monitor,
     donations: donate::Panel,
     scenes_open:bool,
     download:Option<Receiver<Result<(PathBuf,String),String>>>,
@@ -172,14 +173,13 @@ fn is_side(ctx: &Context) -> bool { let s = ctx.screen_rect().size(); if known()
 enum Sheet { Menu(&'static str), Props, Explorer }
 /// Every command there is, by group.
 const ALL: &str = "All tools";
-const GROUPS: [&str; 10] = ["Add", "Effects", "Object", "Modifiers", "Mesh", "Vertex & Edge", "Face & UV", "Select", "View", "File"];
+const GROUPS: [&str; 9] = ["Add", "Object", "Modifiers", "Mesh", "Vertex & Edge", "Face & UV", "Select", "View", "File"];
 
 fn starter(s: Start) -> Scene {
     let mut sc = Scene::default();
     let mut add = |p: Prim, pos: [f32; 3], size: f32, col: [f32; 3]| { let mut o = Object::new(p.name(), build(p, &PrimOpts { size: glam::Vec3::splat(size), ..p.defaults() })); o.prim = Some(p); o.pos = pos.into(); o.mats[0].color = [col[0], col[1], col[2], 1.0]; sc.objects.push(o); };
     match s {
         Start::Cube => add(Prim::Cube, [0., 0., 1.], 2.0, [0.8; 3]),
-        Start::Vfx => { let mut o = Object::effect("Fire", vfx::preset("Fire").unwrap()); o.pos.z = 0.1; sc.objects.push(o); /* Glowing things need the dark to show. */ sc.sky.time = 21.0; }
         Start::Sculpt => { let mut m = build(Prim::Cube, &Prim::Cube.defaults()); for _ in 0..5 { m = modifiers::catmull_clark(&m); } let r = 1.2; m.pos.iter_mut().for_each(|p| *p = p.normalize() * r); let mut o = Object::new("Clay", m); o.pos.z = 1.2; o.mats[0].color = [0.76, 0.62, 0.55, 1.0]; sc.objects.push(o); }
         Start::Empty | Start::Dummy => {}
     }
@@ -195,7 +195,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { donations:Default::default(), last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { health:Default::default(), donations:Default::default(), last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -371,7 +371,6 @@ impl App {
         self.ed.scene.sky.plain = self.cards.plain;
         self.ed.now = now;
         self.go(Stage::Editor, now);
-        if s == Start::Vfx { self.ed.enter_vfx(); }
         if s == Start::Sculpt { self.ed.set_mode(Mode::Sculpt); }
         if s == Start::Dummy {
             match io::dummy() {
@@ -514,7 +513,6 @@ impl App {
         if !(self.ed.anim && self.ed.play) && !std::mem::take(&mut self.ed.going).is_empty() { self.sound.hush(); }
         if was_playing { scenes::sample(&mut self.ed.cam,&self.ed.scene.shots,self.ed.at); }
         if !full && self.ed.anim && (!phone || side || self.sheet.is_none()) && !(side && typing) { self.time.show(ctx, &mut self.ed, phone); }
-        if !full && self.ed.vfx && (!phone || self.sheet.is_none()) && !(side && typing) { self.clock(ctx, phone); }
         let edge = |m: Margin| egui::Frame::new().fill(PANEL).inner_margin(m);
         let wide = !phone || side;
         let docks = !full && self.side && wide && (!phone || ctx.screen_rect().width() >= 820.0) && (phone || !small);
@@ -543,7 +541,7 @@ impl App {
             let r = ui.available_rect_before_wrap();
             self.view_rect = r;
             let free = !typing && self.search.is_none();
-            let connected=self.set.link_on && self.link.as_ref().is_some_and(|l|l.state()==link::State::On);
+            let connected=self.set.link_on && self.link.as_ref().is_some_and(|l|matches!(l.state(),link::State::On | link::State::Slow));
             self.view.guests.retain(connected,&self.set.link_ok,now);
             self.view.guests.hidden=self.shot.is_some();
             if let Some(c) = self.view.show(ui, &mut self.ed, &self.rd, free) { act = Some(c); }
@@ -597,19 +595,6 @@ impl App {
         if !ctx.input(|i| i.pointer.any_down()) { self.sun_drag = false; }
     }
     /// Play, restart and scrub the effects.
-    fn clock(&mut self, ctx: &Context, phone: bool) {
-        TopBottomPanel::bottom("clock").exact_height(if phone { 44.0 } else { 36.0 }).frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(8, 0))).show(ctx, |ui| ui.horizontal_centered(|ui| {
-            let ed = &mut self.ed;
-            let z = if phone { 40.0 } else { 30.0 };
-            if icon(ui, if ed.fx_play { ph::PAUSE } else { ph::PLAY }, false, z, if ed.fx_play { "Pause" } else { "Play" }).clicked() { ed.fx_play = !ed.fx_play; }
-            if icon(ui, ph::SKIP_BACK, false, z, "Play from the start").clicked() { (ed.fx_t, ed.fx_play) = (0.0, true); }
-            let len = ed.active().and_then(|o| o.fx.as_ref()).map_or(3.0, |e| e.length) as f64;
-            let mut t = ed.fx_t % len;
-            ui.spacing_mut().slider_width = (ui.available_width() - 92.0).max(60.0);
-            if ui.add(Slider::new(&mut t, 0.0..=len).show_value(false)).changed() { (ed.fx_t, ed.fx_play) = (t, false); }
-            ui.label(RichText::new(format!("{t:.1} / {len:.1} s")).font(mono(11.5)).color(DIM));
-        }));
-    }
     /// Commands as big tiles, for fingers.
     fn grid(&mut self, ui: &mut Ui, m: &str, out: &mut Option<C>) {
         let all = m == ALL;
@@ -648,10 +633,10 @@ impl App {
     fn phone_bars(&mut self, ctx: &Context, act: &mut Option<C>) {
         let bar = |x: i8| egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(x, 0));
         let (side, typing) = (is_side(ctx), ctx.wants_keyboard_input());
-        let (vfx, tools) = (self.ed.vfx, match self.ed.mode { Mode::Edit => "Mesh", _ => "Object" });
+        let tools = match self.ed.mode { Mode::Edit => "Mesh", _ => "Object" };
         let mut nav = |ui: &mut Ui| {
             let r = ui.max_rect();
-            let l = [(ph::PLUS, "Add", Sheet::Menu(if vfx { "Effects" } else { "Add" })), (ph::WRENCH, "Tools", Sheet::Menu(tools)), (ph::SLIDERS_HORIZONTAL, "Props", Sheet::Props), (ph::FOLDER_OPEN, "Explorer", Sheet::Explorer), (ph::EYE, "View", Sheet::Menu("View")), (ph::FOLDER_OPEN, "File", Sheet::Menu("File")), (ph::SQUARES_FOUR, "All", Sheet::Menu(ALL))];
+            let l = [(ph::PLUS, "Add", Sheet::Menu("Add")), (ph::WRENCH, "Tools", Sheet::Menu(tools)), (ph::SLIDERS_HORIZONTAL, "Props", Sheet::Props), (ph::FOLDER_OPEN, "Explorer", Sheet::Explorer), (ph::EYE, "View", Sheet::Menu("View")), (ph::FOLDER_OPEN, "File", Sheet::Menu("File")), (ph::SQUARES_FOUR, "All", Sheet::Menu(ALL))];
             let k = l.len() as f32;
             let z = if side { vec2(r.width(), r.height() / k) } else { vec2(r.width() / k, r.height()) };
             for (i, (g, n, s)) in l.into_iter().enumerate() {
@@ -680,7 +665,7 @@ impl App {
                 Sheet::Explorer => { self.panels.explorer_hidden=false; self.panels.explorer(ui, &mut self.ed); if self.panels.explorer_hidden {self.sheet=None;self.panels.explorer_hidden=false;} }
                 Sheet::Props => { if btn(ui,"-  Minimize Properties").clicked() {self.sheet=None;} ui.add_space(4.0); if let Some(c) = self.panels.show(ui, &mut self.ed, true) { *act = Some(c); } }
                 Sheet::Menu(m) => {
-                    let l: &[&'static str] = match (m, self.ed.mode) { (ALL, _) => &[ALL], ("File" | "Edit", _) => &["File", "Edit"], ("View" | "Select", _) => &["View", "Select"], ("Add" | "Effects", _) => &["Add", "Effects"], (_, Mode::Edit) => &["Mesh", "Vertex & Edge", "Face & UV"], _ => &["Object", "Modifiers"] };
+                    let l: &[&'static str] = match (m, self.ed.mode) { (ALL, _) => &[ALL], ("File" | "Edit", _) => &["File", "Edit"], ("View" | "Select", _) => &["View", "Select"], ("Add", _) => &["Add"], (_, Mode::Edit) => &["Mesh", "Vertex & Edge", "Face & UV"], _ => &["Object", "Modifiers"] };
                     ui.add_space(8.0);
                     if l.len() > 1 { let v: Vec<_> = l.iter().map(|x| (*x, *x)).collect(); if let Some(x) = tabs(ui, "sheet", m, &v) { self.sheet = Some(Sheet::Menu(x)); } ui.add_space(4.0); }
                     self.grid(ui, m, act);
@@ -1154,6 +1139,8 @@ impl App {
         Window::new(RichText::new("AI connections").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(true).max_height((ctx.screen_rect().height()-62.).max(130.)).open(&mut open).show(ctx, |ui| {
             ui.set_width((ctx.screen_rect().width() - 40.0).min(460.0));
             ui.add_space(4.0);
+            self.health.row(ui);
+            ui.separator();
             if self.stage==Stage::Editor {
                 ui.label(RichText::new("PROJECT LANGUAGE").font(bold(12.)).color(RED));
                 ui.horizontal_wrapped(|ui|{
@@ -1224,10 +1211,6 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if self.set.link_on { if btn(ui, "Disconnect").clicked() { self.set.link_on = false; self.set.save(); } } else if ui.add_enabled_ui(!pending && base.is_ok(), |ui| btn(ui, "Connect")).inner.clicked() { self.set.link_on = true; self.link = None; self.set.save(); }
-                let (c, s) = match (self.set.link_on, self.link.as_ref().map(|l| l.state())) { (false, _) => (DIM, match &base { Err(e) => e.clone(), _ => "Off".into() }), (_, Some(link::State::On)) => (AXIS[1], "Online".into()), (_, Some(link::State::Failed(e))) => (HOT, e), _ => (DIM, "Connecting".into()) };
-                let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 4.0, c);
-                ui.add(Label::new(s).wrap());
             });
             if MOBILE {
                 let mut on = !self.set.link_rest;
@@ -1343,11 +1326,17 @@ impl App {
             }
         }
         if self.stage != Stage::Loading { self.agent(ctx, now); }
-        if self.stage != Stage::Loading { self.link_window(ctx); }
+        if self.stage != Stage::Loading {
+            let state = self.link.as_ref().map(|l| l.state());
+            let traffic = self.set.link_host == link::HOST && presence::busy();
+            self.health.update(self.set.link_on, state, traffic, now);
+            self.link_window(ctx);
+            self.health.banner(ctx,now);
+        }
         if self.stage != Stage::Loading { self.knock(ctx, now); }
         if self.stage != Stage::Loading { self.about_window(ctx); update::window(ctx); }
         if self.stage!=Stage::Loading {
-            if !self.fullscreen { presence::draw(ctx,if self.stage==Stage::Editor {Some(self.view_rect)} else {None}); }
+            if !self.fullscreen { presence::draw(ctx,if self.stage==Stage::Editor {Some(self.view_rect)} else {None},self.set.link_on && self.set.link_host == link::HOST); }
 
         }
         self.music_window(ctx);

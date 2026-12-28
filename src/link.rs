@@ -15,7 +15,7 @@ pub fn who(s: &str) -> String {
     if s.trim().is_empty() { "An AI".into() } else { s.trim().into() }
 }
 #[derive(Clone, PartialEq, Debug)]
-pub enum State { Connecting, On, Failed(String) }
+pub enum State { Connecting, On, Slow, Failed(String) }
 pub struct Link { asks: Receiver<Ask>, out: Sender<String>, state: Arc<Mutex<State>> }
 
 /// 160 random bits. Whoever has it can reach the open project.
@@ -97,10 +97,23 @@ fn session(host: &str, key: &str, asks: &Sender<Ask>, out: &Receiver<String>, st
     // Files arrive in pieces ahead of the request they belong to.
     let mut parts: (String, Vec<u8>) = Default::default();
     let (mut heard, mut pinged) = (Instant::now(), Instant::now());
+    let mut waiting = false;
+    let mut slow = false;
+    let mut report = |next: bool| {
+        if slow != next {
+            slow = next;
+            *st.lock().unwrap() = if next { State::Slow } else { State::On };
+            ctx.request_repaint();
+        }
+    };
     loop {
         match ws.read() {
             Ok(Message::Text(t)) => {
                 heard = Instant::now();
+                if t.as_str() == "pong" && waiting {
+                    waiting = false;
+                    report(pinged.elapsed() >= Duration::from_millis(1500));
+                }
                 if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&t) {
                     let s = |k: &str| v[k].as_str().map(String::from);
                     if let (Some(id), Some(p)) = (s("id"), v["part"].as_str()) {
@@ -117,7 +130,13 @@ fn session(host: &str, key: &str, asks: &Sender<Ask>, out: &Receiver<String>, st
             Err(e) => return Err(lost(e)),
         }
         loop { match out.try_recv() { Ok(s) => ws.send(Message::text(s)).map_err(lost)?, Err(TryRecvError::Empty) => break, Err(_) => { let _ = ws.close(None); let _ = ws.flush(); return Ok(()); } } }
-        if pinged.elapsed() > Duration::from_secs(25) { pinged = Instant::now(); ws.send(Message::text("ping")).map_err(lost)?; }
+        // Use the Worker's automatic pong. A slow but live link still accepts builds.
+        if waiting && pinged.elapsed() >= Duration::from_millis(1500) { report(true); }
+        if pinged.elapsed() >= Duration::from_secs(12) {
+            pinged = Instant::now();
+            waiting = true;
+            ws.send(Message::text("ping")).map_err(lost)?;
+        }
         if heard.elapsed() > Duration::from_secs(70) { return Err("The Worker stopped answering. Trying again".into()); }
     }
 }

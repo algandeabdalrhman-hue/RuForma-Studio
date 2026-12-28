@@ -110,7 +110,7 @@ pub fn loading(ui: &mut Ui, _tex: TextureId, t: f32, done: f32, seen: bool) -> b
 pub enum MenuAct { New(Start,crate::scene::Language), Open, Import, Recent(String), Donate, Settings, Link, About, Update, Quit }
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[allow(dead_code)]
-pub enum Start { Cube, Empty, Sculpt, Vfx, Dummy }
+pub enum Start { Cube, Empty, Sculpt, Dummy }
 
 #[derive(Default)]
 pub struct Starters {

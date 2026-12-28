@@ -41,7 +41,6 @@ pub fn table() -> &'static [Cmd] {
         add(C::Text, "Text", ph::TEXT_T, "Add", ANY, None);
         add(C::Lamp(false), "Light", ph::LIGHTBULB, "Add", ANY, None);
         add(C::Lamp(true), "Spotlight", ph::FLASHLIGHT, "Add", ANY, None);
-        for (i, n) in crate::vfx::PRESETS.iter().enumerate() { add(C::Effect(i as u8), n, fx_icon(n), "Effects", ANY, None); }
         add(C::Move, "Move", ph::ARROWS_OUT_CARDINAL, "Object", OBJ, Some((n, K::G)));
         add(C::Rotate, "Rotate", ph::ARROW_CLOCKWISE, "Object", OBJ, Some((n, K::R)));
         add(C::Scale, "Scale", ph::RESIZE, "Object", OBJ, Some((n, K::S)));
@@ -128,7 +127,6 @@ pub fn table() -> &'static [Cmd] {
         add(C::Sfx, "Sound effects", ph::SPEAKER_HIGH, "View", ANY, None);
         add(C::AddRef, "Add reference", ph::IMAGE, "View", ANY, None);
         add(C::Refs, "Show references", ph::IMAGES, "View", ANY, None);
-        add(C::Vfx, "VFX studio", ph::SPARKLE, "View", ANY, None);
         add(C::Anim, "Animator", ph::FILM_STRIP, "View", ANY, None);
         add(C::AddKey, "Add keyframe", ph::DIAMOND, "View", OBJ, Some((n, K::K)));
         add(C::FxPlay, "Play or pause", ph::PLAY, "View", ANY, Some((n, K::Space)));
@@ -206,9 +204,8 @@ pub fn run(ed: &mut Editor, c: C, mouse: Vec2) -> bool {
         C::AddMod(i) => if ed.active().is_some() { ed.push("Add Modifier"); let mut m = Mod::all()[i as usize].clone(); if let Mod::Bevel { width, .. } = &mut m { *width = unit * 0.04; } ed.active_mut().unwrap().mods.push(Modifier { on: true, m }); } else { ed.err("Select an object first") },
         C::Tab => { let m = if ed.mode == Mode::Object { Mode::Edit } else { Mode::Object }; ed.set_mode(m) }
         C::Sculpt => ed.set_mode(Mode::Sculpt), C::ObjMode => { ed.leave_vfx(); ed.leave_anim(); ed.set_mode(Mode::Object) }
-        C::Vfx => ed.enter_vfx(),
-        C::Effect(i) => ed.add_effect(crate::vfx::PRESETS[i as usize]),
-        C::FxPlay => if ed.anim { ed.toggle_play() } else { ed.fx_play = !ed.fx_play },
+        C::Vfx | C::Effect(_) => ed.say("VFX in progress · AI only"),
+        C::FxPlay => if ed.anim { ed.toggle_play() } else if ed.vfx { ed.say("VFX in progress · AI only") },
         C::Anim => ed.enter_anim(),
         C::AddKey => if ed.sel.is_empty() { ed.err("Select an object to key") } else { ed.set_mode(Mode::Object); if !ed.anim { ed.enter_anim(); } ed.push("Add Keyframe"); let l = ed.sel.clone(); ed.key_at(&l); },
         C::Attach => ed.attach_sel(), C::Detach => ed.detach_sel(),
@@ -257,4 +254,9 @@ pub fn run(ed: &mut Editor, c: C, mouse: Vec2) -> bool {
         _ => return false,
     }
     true
+}
+
+#[test]
+fn studio_manual_vfx_unavailable() {
+    assert!(!table().iter().any(|x| matches!(x.c, C::Vfx | C::Effect(_))));
 }

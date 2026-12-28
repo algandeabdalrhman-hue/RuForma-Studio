@@ -71,25 +71,23 @@ impl Panels {
         let lamp = ed.active().is_some_and(|o| o.lamp.is_some());
         if !self.sculpting {
             let id = ed.sel.last().copied();
-            if fx && self.was != id { self.tab = Tab::Fx; self.layer = 0; }
-            if ed.vfx && !fx && self.tab != Tab::Scene { self.tab = Tab::Fx; }
-            if !fx && !ed.vfx && self.tab == Tab::Fx || fx && matches!(self.tab, Tab::Mods | Tab::Mat) { self.tab = if fx { Tab::Fx } else { Tab::Object }; }
+            if self.tab == Tab::Fx || fx && matches!(self.tab, Tab::Mods | Tab::Mat) { self.tab = Tab::Object; }
             if lamp && matches!(self.tab, Tab::Mods | Tab::Mat) { self.tab = Tab::Object; }
             self.was = id;
         }
         if !phone && self.split { ui.horizontal(|ui| {glyph_title(ui,ph::SLIDERS_HORIZONTAL,"Properties"); ui.with_layout(Layout::right_to_left(Align::Center),|ui| {if btn(ui,"-").on_hover_text("Minimize Properties").clicked(){self.props_hidden=true;}});}); ui.separator(); ui.add_space(4.0); }
         if !phone && self.tab == Tab::Scene { self.tab = Tab::Object; }
-        let mut t = if ed.mode == Mode::Sculpt { vec![(Tab::Sculpt, "Brush")] } else { if fx { vec![(Tab::Fx, "Effect"), (Tab::Object, "Object")] } else if ed.vfx { vec![(Tab::Fx, "Effects")] } else if lamp { vec![(Tab::Object, "Light")] } else { vec![(Tab::Object, "Object"), (Tab::Mods, "Modifiers")] } };
-        if !fx && !ed.vfx && !lamp { t.push((Tab::Mat, "Material")); }
+        let mut t = if ed.mode == Mode::Sculpt { vec![(Tab::Sculpt, "Brush")] } else { if fx { vec![(Tab::Object, "Object")] } else if lamp { vec![(Tab::Object, "Light")] } else { vec![(Tab::Object, "Object"), (Tab::Mods, "Modifiers")] } };
+        if !fx && !lamp { t.push((Tab::Mat, "Material")); }
         if phone { t.insert(0, (Tab::Scene, "Scene")); }
         if let Some(x) = tabs(ui, "tabs", self.tab, &t) { self.tab = x; }
         if self.tab == Tab::Scene { ui.add_space(6.0); ScrollArea::vertical().id_salt("scene").auto_shrink([false, false]).show(ui, |ui| self.outliner(ui, ed)); return act; }
         ui.add_space(4.0);
         ScrollArea::vertical().id_salt("props").auto_shrink([false, false]).show(ui, |ui| {
             if self.tab == Tab::Sculpt { return self.sculpt(ui, ed, &mut act); }
-            if self.tab == Tab::Fx && !fx { return Self::presets(ui, &mut act); }
+            if fx { ui.small("VFX in progress · AI only"); return; }
             let Some(mut o) = ed.active().cloned() else { ui.add_space(20.0); ui.vertical_centered(|ui| ui.label(RichText::new("Select an object to see its settings").color(DIM))); return; };
-            let ch = match self.tab { Tab::Object => self.object(ui, ed, &mut o, &mut act), Tab::Mods => self.mods(ui, ed, &mut o), Tab::Fx => self.effect(ui, &mut o), _ => self.mats(ui, ed, &mut o) };
+            let ch = match self.tab { Tab::Object => self.object(ui, ed, &mut o, &mut act), Tab::Mods => self.mods(ui, ed, &mut o), Tab::Fx => None, _ => self.mats(ui, ed, &mut o) };
             if let Some(w) = ch { self.changed(ed, w); let (id, was) = (o.id, ed.scene.get(o.id).map(crate::anim::Pose::of)); if let Some(x) = ed.scene.get_mut(id) { *x = o; } if let Some(w) = was { ed.moved(id, w); } if ed.anim { ed.pose(); } }
             ui.add_space(20.0);
         });
