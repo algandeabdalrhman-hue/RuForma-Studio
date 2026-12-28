@@ -593,6 +593,13 @@ fn step(ed: &mut Editor, s: Step) -> R<Option<u64>> {
             put(ed, "Text", m, None, &s)
         }
         "mesh" => {
+            if let Some(text) = s.text.as_deref().filter(|_|s.vertices.is_empty() && s.faces.is_empty()) {
+                if text.len()>2_000_000 {return Err("Import larger geometry from a GLB".into());}
+                let mut objects=crate::io::buffer_geometry(text.as_bytes(),"Mesh")?;
+                let mesh=Arc::unwrap_or_clone(objects.remove(0).mesh);
+                if mesh.pos.len()>100_000 {return Err("Use at most 100,000 vertices per build step".into());}
+                return put(ed,"Mesh",mesh,None,&s);
+            }
             let n = s.vertices.len();
             if n < 3 || n > 100_000 || s.faces.is_empty() || s.faces.len() > 200_000 { return Err("a mesh needs 3 to 100,000 vertices and 1 to 200,000 faces".into()); }
             let mut m = Mesh::default();
@@ -983,11 +990,11 @@ fn describe(ed: &Editor) -> String {
         more(o, json!({
             "name": o.name, "position": r(o.pos + o.quat() * ((a + b) * 0.5 * o.scale)), "rotation": r(o.rot * (180.0 / std::f32::consts::PI)), "size": r((b - a) * o.scale.abs()),
             "color": hex([c[0], c[1], c[2]]), "texture": o.mats.first().and_then(|m| m.tex.as_ref()).map(|t| &t.name),
-            "shape": o.prim.map(|p| format!("{p:?}")), "modifiers": o.mods.iter().map(|m| &m.m).collect::<Vec<_>>(), "faces": o.mesh.faces.len(), "visible": o.visible, "selected": ed.sel.contains(&o.id), "has_bones": o.skin.is_some(),
+            "shape": o.prim.map(|p| format!("{p:?}")), "modifiers": o.mods.iter().map(|m| &m.m).collect::<Vec<_>>(), "triangles":o.mesh.tri_count(), "faces": o.mesh.faces.len(), "visible": o.visible, "selected": ed.sel.contains(&o.id), "has_bones": o.skin.is_some(),
         }))
     }).collect();
     let k = scene.sky;
-    json!({ "object_count": scene.objects.len(), "lighting": { "time_of_day": k.time, "sun": k.sun, "shadows": k.shadows, "baseplate": k.base }, "animation": { "length": scene.clip.length as f64 / 60.0, "looped": scene.clip.looped }, "sounds": scene.sounds.iter().map(|s| json!({ "name": s.name, "length": s.length, "looped": s.looped, "plays": s.plays, "layers": s.layers.iter().map(|l| &l.name).collect::<Vec<_>>() })).collect::<Vec<_>>(), "references": scene.refs.iter().map(|r| json!({ "name": r.name, "seconds": r.frames.len() as f32 * r.every })).collect::<Vec<_>>(), "objects": l }).to_string()
+    json!({ "three_js":"build op mesh accepts BufferGeometry.toJSON as a JSON string in text (Y up). Native vertices/faces use Z up.", "roblox_export": {"budget":20000,"source_triangles_before_modifiers":scene.objects.iter().filter(|o|o.visible).map(|o|o.mesh.tri_count()).sum::<usize>(),"organization":"Use build edit steps to name parts Vehicle/Chassis/Door. Slash paths create nested Roblox Models, keep world transforms and anchor parts. Use GLB for visual meshes."}, "object_count": scene.objects.len(), "lighting": { "time_of_day": k.time, "sun": k.sun, "shadows": k.shadows, "baseplate": k.base }, "animation": { "length": scene.clip.length as f64 / 60.0, "looped": scene.clip.looped }, "sounds": scene.sounds.iter().map(|s| json!({ "name": s.name, "length": s.length, "looped": s.looped, "plays": s.plays, "layers": s.layers.iter().map(|l| &l.name).collect::<Vec<_>>() })).collect::<Vec<_>>(), "references": scene.refs.iter().map(|r| json!({ "name": r.name, "seconds": r.frames.len() as f32 * r.every })).collect::<Vec<_>>(), "objects": l }).to_string()
 }
 
 pub fn jpeg(i: &egui::ColorImage) -> R<String> { jpeg_of(i, 1100) }

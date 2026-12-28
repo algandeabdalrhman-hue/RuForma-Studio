@@ -21,6 +21,19 @@ pub struct Link { asks: Receiver<Ask>, out: Sender<String>, state: Arc<Mutex<Sta
 /// 160 random bits. Whoever has it can reach the open project.
 pub fn new_key() -> String { let mut b = [0u8; 20]; getrandom::fill(&mut b).expect("system randomness"); b.iter().map(|x| format!("{x:02x}")).collect() }
 
+/// Accept a Worker origin, never an existing private MCP URL or token.
+pub fn worker(input: &str) -> Result<String,String> {
+    let raw=input.trim();
+    let host=raw.strip_prefix("https://").unwrap_or(raw).trim_end_matches('/').to_ascii_lowercase();
+    if host.len()>253 || !host.contains('.') || host.split('.').any(|label| {
+        label.is_empty() || label.len()>63 || label.starts_with('-') || label.ends_with('-')
+        || !label.bytes().all(|c| c.is_ascii_alphanumeric() || c==b'-')
+    }) || host.split('.').next_back().is_some_and(|s|s.bytes().all(|c|c.is_ascii_digit())) {
+        return Err("Use the Worker hostname only, without a path, port or private key.".into());
+    }
+    Ok(host)
+}
+
 /// WebSocket address of the Worker. Unencrypted only for testing on this computer.
 pub fn base(host: &str) -> Result<String, String> {
     let h = host.trim();
@@ -112,7 +125,9 @@ mod t {
     #[test]
     fn addresses() {
         use super::base;
-        assert_eq!(base(" https://RuForma Studio-MCP.me.workers.dev/mcp/x ").unwrap(), "wss://real-mcp.me.workers.dev");
+        assert_eq!(super::worker("https://App.me.workers.dev/").unwrap(),"app.me.workers.dev");
+        for bad in ["https://app.dev/mcp/secret","https://a@b.dev","http://x.dev","", "x..dev","127.0.0.1"] { assert!(super::worker(bad).is_err()); }
+        assert_eq!(base(" https://Real-MCP.me.workers.dev/mcp/x ").unwrap(), "wss://real-mcp.me.workers.dev");
         assert_eq!(base("localhost:8787").unwrap(), "ws://localhost:8787");
         assert_eq!(base("http://evil.example").unwrap(), "wss://evil.example");
         for bad in ["", "workers", "a b.dev", "x@y.dev"] { assert!(base(bad).is_err(), "{bad}"); }

@@ -10,7 +10,7 @@ fn up(p: Vec3) -> Vec3 { Vec3::new(p.x, p.z, -p.y) }
 fn to_z() -> Mat4 { Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2) }
 
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
-pub const IMPORT_EXT: [&str; 9] = ["glb", "gltf", "fbx", "obj", "stl", "rbxm", "rbxmx", "real", "zip"];
+pub const IMPORT_EXT: [&str; 10] = ["json", "glb", "gltf", "fbx", "obj", "stl", "rbxm", "rbxmx", "real", "zip"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Fmt { Glb, Fbx, Obj, Stl, Rbxm, Rbxmx, /** Code for a car. */ Luau }
@@ -31,23 +31,52 @@ impl Fmt {
 }
 #[derive(Clone)]
 pub struct ExportOpts { pub only: Option<Vec<u64>>, pub scale: f32, pub max_tris: usize }
-impl Default for ExportOpts { fn default() -> Self { ExportOpts { only: None, scale: 1.0, max_tris: 1500 } } }
+impl Default for ExportOpts { fn default() -> Self { ExportOpts { only: None, scale: 1.0, max_tris: 20000 } } }
 
 struct Item<'a> { o: &'a Object, m: Mesh }
 fn items<'a>(s: &'a Scene, op: &ExportOpts) -> Vec<Item<'a>> {
     s.objects.iter().filter(|o| match &op.only { Some(l) => l.contains(&o.id), None => o.visible }).map(|o| Item { o, m: s.eval(o) }).filter(|i| !i.m.faces.is_empty()).collect()
 }
 
+// Budget evaluated source triangles across the entire download. Never truncate a surface.
+fn fit_roblox(items: &mut [Item], limit: usize) -> Res<usize> {
+    let total: usize = items.iter().map(|i| i.m.tri_count()).sum();
+    if total <= limit { return Ok(0); }
+    let floor = |i: &Item| {
+        let n = i.m.tri_count();
+        if !i.o.mesh_id.is_empty() || i.o.prim.is_some() && i.o.mods.iter().all(|m| !m.on)
+            && matches!(i.o.prim, Some(Prim::Cube | Prim::CornerWedge | Prim::Wedge)) { n } else { n.min(4) }
+    };
+    let fixed: usize = items.iter().map(floor).sum();
+    if fixed > limit { return Err(format!("These objects need at least {fixed} source triangles. Select fewer objects.")); }
+    let mut reduced = 0;
+    for i in items.iter_mut() {
+        let n = i.m.tri_count();
+        let min = floor(i);
+        let target = min + ((n-min) as f64 * (limit-fixed) as f64 / (total-fixed) as f64) as usize;
+        if n <= target { continue; }
+        let mesh = crate::modifiers::decimate(&i.m, target as f32 / n as f32);
+        if mesh.faces.is_empty() { return Err(format!("{} lost its geometry. Select fewer objects.", i.o.name)); }
+        i.m = mesh;
+        reduced += 1;
+    }
+    if items.iter().map(|i| i.m.tri_count()).sum::<usize>() > limit {
+        return Err("Could not simplify safely within the budget. Export a smaller selection.".into());
+    }
+    Ok(reduced)
+}
+
 /// Returns a short human summary.
 pub fn export(s: &Scene, path: &Path, f: Fmt, op: &ExportOpts) -> Res<String> {
     let s = &s.resting();
     if f == Fmt::Luau { std::fs::write(path, crate::drive::luau(s)?).map_err(es)?; return Ok("the car's Roblox code".into()); }
-    let it = items(s, op);
+    let mut it = items(s, op);
     let lamps: Vec<&Object> = s.objects.iter().filter(|o| o.lamp.is_some() && match &op.only { Some(l) => l.contains(&o.id), None => o.visible }).collect();
     let fx: Vec<&Object> = s.objects.iter().filter(|o| o.fx.is_some() && match &op.only { Some(l) => l.contains(&o.id), None => o.visible }).collect();
     let roblox = matches!(f, Fmt::Rbxm | Fmt::Rbxmx);
     if it.is_empty() && !fx.is_empty() && !roblox { return Err(format!("{} files can't hold effects. RBXM can", f.ext().to_uppercase())); }
     if it.is_empty() && fx.is_empty() && !(roblox && !lamps.is_empty()) { return Err("Nothing to export: no visible geometry".into()); }
+    let reduced = if roblox { fit_roblox(&mut it, op.max_tris.clamp(1,20000))? } else { 0 };
     let n = it.len();
     let tris: usize = it.iter().map(|i| i.m.tri_count()).sum();
     let mut note = format!("{n} object{}, {tris} triangles", if n == 1 { "" } else { "s" });
@@ -64,7 +93,8 @@ pub fn export(s: &Scene, path: &Path, f: Fmt, op: &ExportOpts) -> Res<String> {
             if f == Fmt::Rbxm { rbx_binary::to_writer(&mut b, &dom, &kids).map_err(es)? } else { rbx_xml::to_writer_default(&mut b, &dom, &kids).map_err(es)? }
             std::fs::write(path, b).map_err(es)?;
             note = format!("{n} object{}, {} parts", if n == 1 { "" } else { "s" }, c.parts);
-            if c.reduced > 0 { note += &format!(", {} simplified to fit", c.reduced); }
+            note += &format!(", {tris} source triangles");
+            if reduced > 0 { note += &format!(", {reduced} simplified"); }
         }
     }
     if !lamps.is_empty() { note += &if roblox || f == Fmt::Glb { format!(", {} light{}", lamps.len(), if lamps.len() == 1 { "" } else { "s" }) } else { ". Lights were left out, since this format can't hold them".into() }; }
@@ -621,7 +651,30 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> (rbx_
             .with_property("Color", Color3uint8::new(c[0], c[1], c[2])).with_property("Transparency", 1.0 - m.color[3])
             .with_property("Material", Enum::from_u32(mat)).with_property("TopSurface", Enum::from_u32(0)).with_property("BottomSurface", Enum::from_u32(0))
     };
-    let mut model = B::new("Model").with_name("RuForma Studio Model");
+    let model = B::new("Model").with_name("RuForma Studio Model");
+    // Slash-separated names become nested Models. World-space CFrames stay untouched.
+    #[derive(Default)]
+    struct Group {
+        children: Vec<B>,
+        sub: std::collections::BTreeMap<String, Group>,
+    }
+    impl Group {
+        fn add(&mut self, name: &str, object: B) {
+            let mut node = self;
+            let mut path = name.split('/').map(str::trim).filter(|s| !s.is_empty()).take(12).peekable();
+            while let Some(label) = path.next() {
+                if path.peek().is_none() { node.children.push(object.with_name(label)); return; }
+                node = node.sub.entry(label.to_owned()).or_default();
+            }
+            node.children.push(object);
+        }
+        fn finish(self, mut parent: B) -> B {
+            for child in self.children { parent.add_child(child); }
+            for (name, group) in self.sub { parent.add_child(group.finish(B::new("Model").with_name(name))); }
+            parent
+        }
+    }
+    let mut tree = Group::default();
     let conv = |q: Quat| glam::Mat3::from_quat(Quat::from_xyzw(q.x, q.z, -q.y, q.w));
     for o in fx {
         // An emitter fills the part it sits in, so each layer gets its own unseen one.
@@ -632,7 +685,7 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> (rbx_
             let hide = Material { color: [1.0, 1.0, 1.0, 0.0], ..Default::default() };
             g.add_child(part("Part", &l.name, up(o.pos * k), conv(o.quat()), Vec3::new(a.x, a.z, a.y).max(Vec3::splat(0.05)), &hide).with_property("CanCollide", false).with_property("CanQuery", false).with_property("CanTouch", false).with_property("CastShadow", false).with_child(emitter(l, s)));
         }
-        model.add_child(g);
+        tree.add(&o.name, g);
     }
     for o in lamps {
         let l = o.lamp.unwrap();
@@ -642,7 +695,7 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> (rbx_
         let mut b = B::new(if spot { "SpotLight" } else { "PointLight" }).with_property("Brightness", l.power).with_property("Range", (l.range * k).min(60.0)).with_property("Color", Color3::new(c[0], c[1], c[2])).with_property("Shadows", true);
         if spot { b = b.with_property("Angle", l.angle).with_property("Face", Enum::from_u32(4)); }
         let hide = Material { color: [1.0, 1.0, 1.0, 0.0], ..Default::default() };
-        model.add_child(part("Part", &o.name, up(o.pos * k), conv(o.quat()), Vec3::splat(0.2), &hide).with_property("CanCollide", false).with_property("CanQuery", false).with_property("CanTouch", false).with_property("CastShadow", false).with_child(b));
+        tree.add(&o.name, part("Part", &o.name, up(o.pos * k), conv(o.quat()), Vec3::splat(0.2), &hide).with_property("CanCollide", false).with_property("CanQuery", false).with_property("CanTouch", false).with_property("CastShadow", false).with_child(b));
     }
     for i in it {
         let o = i.o;
@@ -655,7 +708,7 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> (rbx_
         let id: String = o.mesh_id.chars().filter(|c| c.is_ascii_digit()).collect();
         if !id.is_empty() {
             cnt.parts += 1;
-            model.add_child(part("MeshPart", &o.name, up(c), r, size, &mt).with_property("MeshId", ContentId::from(format!("rbxassetid://{id}"))).with_property("InitialSize", v3(size)));
+            tree.add(&o.name, part("MeshPart", &o.name, up(c), r, size, &mt).with_property("MeshId", ContentId::from(format!("rbxassetid://{id}"))).with_property("InitialSize", v3(size)));
             continue;
         }
         let plain = o.mods.iter().all(|m| !m.on) && o.scale.min_element() > 0.0;
@@ -669,7 +722,7 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> (rbx_
             Some(Prim::CornerWedge) => Some(part("CornerWedgePart", &o.name, up(c), r, size, &mt)),
             _ => None,
         };
-        if let Some(p) = native { cnt.parts += 1; model.add_child(p); continue; }
+        if let Some(p) = native { cnt.parts += 1; tree.add(&o.name, p); continue; }
         // Anything else: thin blocks for rectangles, wedge pairs for triangles.
         let mut m = i.m.clone();
         if m.tri_count() > op.max_tris { m = crate::modifiers::decimate(&m, op.max_tris as f32 / m.tri_count() as f32); cnt.reduced += 1; }
@@ -710,11 +763,11 @@ fn rbx(it: &[Item], fx: &[&Object], lamps: &[&Object], op: &ExportOpts) -> (rbx_
                 }
             }
         }
-        model.add_child(g);
+        tree.add(&o.name, g);
     }
     let mut dom = WeakDom::new(B::new("DataModel"));
     let r = dom.root_ref();
-    dom.insert(r, model);
+    dom.insert(r, tree.finish(model));
     (dom, cnt)
 }
 
@@ -760,11 +813,43 @@ pub fn dummy() -> Res<Vec<Object>> {
     Ok(out)
 }
 
+/// Static Three.js BufferGeometry.toJSON data. Never evaluate imported JavaScript.
+pub(crate) fn buffer_geometry(bytes: &[u8], name: &str) -> Res<Vec<Object>> {
+    #[derive(serde::Deserialize)] struct Attribute<T> { array: Vec<T>, #[serde(rename="itemSize")] item_size: Option<usize> }
+    #[derive(serde::Deserialize)] struct Attributes { position: Attribute<f32>, uv: Option<Attribute<f32>> }
+    #[derive(serde::Deserialize)] struct Data { attributes: Attributes, index: Option<Attribute<u32>> }
+    #[derive(serde::Deserialize)] struct Geometry { data: Data }
+    let data = serde_json::from_slice::<Geometry>(bytes).map_err(|_| "Expected Three.js BufferGeometry JSON with position data")?.data;
+    let p = data.attributes.position;
+    let n = p.array.len()/3;
+    if p.item_size != Some(3) || p.array.len()%3 != 0 || !(3..=300000).contains(&n) || p.array.iter().any(|x| !x.is_finite() || x.abs()>1e6) { return Err("Invalid geometry positions".into()); }
+    let uv = data.attributes.uv;
+    if uv.as_ref().is_some_and(|a| a.item_size != Some(2) || a.array.len()!=2*n || a.array.iter().any(|v| !v.is_finite())) { return Err("Invalid texture coordinates".into()); }
+    let ids = data.index.map(|i|i.array).unwrap_or_else(|| (0..n as u32).collect());
+    if ids.is_empty() || ids.len()%3 != 0 || ids.len()>600000 || ids.iter().any(|&i| i as usize >= n) { return Err("Invalid triangle indices".into()); }
+    let mut m = Mesh::default();
+    m.pos = p.array.chunks_exact(3).map(|a|Vec3::new(a[0],-a[2],a[1])).collect();
+    for tri in ids.chunks_exact(3) {
+        if tri[0]==tri[1] || tri[0]==tri[2] || tri[1]==tri[2] { continue; }
+        m.face(tri);
+        if let Some(a) = &uv {
+            for (j,&id) in tri.iter().enumerate() { let i = id as usize * 2; m.faces.last_mut().unwrap().uv[j] = Vec2::new(a.array[i],a.array[i+1]); }
+        }
+    }
+    if m.faces.is_empty() { return Err("No usable triangles".into()); }
+    if uv.is_none() { crate::ops::uv_box(&mut m,None,0.5); }
+    Ok(vec![Object::new(name,m)])
+}
+
 pub fn import(path: &Path) -> Res<Vec<Object>> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Mesh").to_string();
     let read = || std::fs::read(path).map_err(es);
     let out = match ext.as_str() {
+        "json" => {
+            if path.metadata().map_err(es)?.len() > 16*1024*1024 { return Err("Use GLB for geometry larger than 16 MB".into()); }
+            buffer_geometry(&read()?, &name)?
+        }
         "glb" | "gltf" => { let (d, b, i) = gltf::import(path).map_err(|e| match e { gltf::Error::Validation(v) => format!("glTF uses something RuForma Studio can't read ({})", v.first().map(|x| x.1.to_string()).unwrap_or_default()), e => e.to_string() })?; imp_gltf(d, b, i)? }
         "fbx" => imp_fbx(path)?,
         "obj" => imp_obj(path)?,
@@ -784,6 +869,40 @@ pub fn import(path: &Path) -> Res<Vec<Object>> {
 mod t {
     use super::*;
     use crate::modifiers::*;
+    #[test]
+    fn studio_geometry() {
+        let bytes=br#"{"data":{"attributes":{"position":{"itemSize":3,"array":[0,0,0,1,0,0,0,1,0]},"uv":{"itemSize":2,"array":[0,0,1,0,0,1]}},"index":{"array":[0,1,2]}}}"#;
+        let obj=buffer_geometry(bytes,"Tri").unwrap();
+        assert_eq!(obj[0].mesh.pos[2],Vec3::Z);
+        assert_eq!(obj[0].mesh.faces[0].uv[2],Vec2::Y);
+        let bad=String::from_utf8_lossy(bytes).replace("[0,1,2]","[0,1,3]");
+        assert!(buffer_geometry(bad.as_bytes(),"Tri").is_err());
+    }
+    #[test]
+    fn studio_groups_and_budget() {
+        let mut s=scene();
+        s.objects.truncate(1);
+        s.objects[0].name="Car/Body/Left".into();
+        let mut second=s.objects[0].clone();
+        second.id=new_id();
+        second.name="Car/Body/Right".into();
+        second.pos.x+=6.;
+        s.objects.push(second);
+        let mut it=items(&s,&Default::default());
+        assert!(fit_roblox(&mut it,23).is_err());
+        assert_eq!(fit_roblox(&mut it,24).unwrap(),0);
+        for f in [Fmt::Rbxm,Fmt::Rbxmx] {
+            let p=std::env::temp_dir().join(format!("ruforma-pair-{}.{}",std::process::id(),f.ext()));
+            export(&s,&p,f,&Default::default()).unwrap();
+            let bytes=std::fs::read(&p).unwrap();
+            let dom=if f==Fmt::Rbxm {rbx_binary::from_reader(&bytes[..]).unwrap()}else{rbx_xml::from_reader_default(&bytes[..]).unwrap()};
+            assert!(dom.descendants().any(|i|i.name=="Body" && i.children().len()==2));
+            let r=import(&p).unwrap();
+            assert_eq!(r.len(),2);
+            assert!((r[0].pos.distance(r[1].pos)-6.).abs()<0.001);
+            std::fs::remove_file(p).unwrap();
+        }
+    }
     fn scene() -> Scene {
         let mut s = Scene::default();
         for (i, p) in [Prim::Cube, Prim::UvSphere, Prim::Cylinder, Prim::Wedge, Prim::CornerWedge, Prim::Torus, Prim::Gear].into_iter().enumerate() {

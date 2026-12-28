@@ -85,3 +85,14 @@ jobs:
       - run: Copy-Item target/release/real.exe target/release/RuForma-Studio.exe
       - uses: actions/upload-artifact@v4
         with: { name: RuForma-Windows, path: target/release/RuForma-Studio.exe }
+
+  studio-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libxkbcommon-dev
+      - name: Check camera, animator, Three.js geometry, Roblox and Worker addresses
+        run: |
+          cargo test --locked --lib --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.opt-level=0' -- studio_ link::t::addresses io::t::round_trips

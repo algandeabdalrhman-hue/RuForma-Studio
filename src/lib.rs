@@ -241,7 +241,7 @@ impl App {
         if !self.music_open { return; }
         let mut open = true;
         let w = (ctx.screen_rect().width() - 40.0).min(400.0);
-        Window::new(RichText::new("Menu music").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(is_side(ctx)).max_height(ctx.screen_rect().height() - if is_side(ctx) { 60.0 } else { 0.0 }).open(&mut open).show(ctx, |ui| {
+        Window::new(RichText::new("Menu music").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(true).max_height((ctx.screen_rect().height()-62.).max(130.)).open(&mut open).show(ctx, |ui| {
             ui.set_width(w);
             ui.add_space(4.0);
             let mut on = !self.set.no_music;
@@ -352,7 +352,7 @@ impl App {
             C::Open => files::pick(Pick::Open),
             C::Save => { self.save(false); } C::SaveAs => { self.save(true); }
             C::Import => files::pick(Pick::Import),
-            C::Export => self.export = Some(self.export.take().unwrap_or((io::Fmt::Glb, false, 1.0, 1500))),
+            C::Export => self.export = Some(self.export.take().unwrap_or((io::Fmt::Rbxm, false, 1.0, 20000))),
             C::Menu => self.leave(After::Menu, ctx, now),
             C::Search => self.search = Some(Default::default()),
             C::AddMenu => self.add_at = Some(ctx.pointer_hover_pos().unwrap_or(ctx.screen_rect().center())),
@@ -435,7 +435,7 @@ impl App {
         // A phone on its side gets the computer's layout; upright keeps its bottom bars.
         if !(side && typing) { self.ribbon(ctx, &mut act); }
         if phone && (!side || ctx.screen_rect().width() < 820.0) { self.phone_bars(ctx, &mut act); } else if !phone { self.status(ctx); }
-        self.ed.tick_anim(ctx.input(|i| i.stable_dt).min(0.1));
+        self.ed.tick_anim(ctx.input(|i| i.stable_dt).min(0.1) * 2f32.powi(self.time.rate));
         if !(self.ed.anim && self.ed.play) && !std::mem::take(&mut self.ed.going).is_empty() { self.sound.hush(); }
         if self.ed.anim && (!phone || side || self.sheet.is_none()) && !(side && typing) { self.time.show(ctx, &mut self.ed, phone); }
         if self.ed.vfx && (!phone || self.sheet.is_none()) && !(side && typing) { self.clock(ctx, phone); }
@@ -783,18 +783,20 @@ impl App {
         if let Some((mut f, mut only, mut k, mut tris)) = self.export.take() {
             let (mut open, mut go) = (true, false);
             let any = !self.ed.sel.is_empty();
-            win("Export").open(&mut open).show(ctx, |ui| {
+            win("Download model").vscroll(true).open(&mut open).show(ctx, |ui| {
                 ui.set_width((ctx.screen_rect().width() - 40.0).min(430.0));
                 ui.add_space(4.0);
                 if let Some(x) = segments(ui, "fmt", f, &io::Fmt::ALL.into_iter().chain(self.ed.scene.car.is_some().then_some(io::Fmt::Luau)).map(|f| (f, f.ext().to_uppercase(), "")).collect::<Vec<_>>(), 34.0) { f = x; }
                 ui.add_space(4.0);
                 ui.add(Label::new(RichText::new(f.about()).color(DIM)).wrap());
                 ui.add_space(6.0);
+                let count: usize = self.ed.scene.objects.iter().filter(|o| if only && any {self.ed.sel.contains(&o.id)} else {o.visible}).map(|o| o.mesh.tri_count()).sum();
+                ui.label(format!("{count} triangles before modifiers"));
                 ui.add_enabled(any, Checkbox::new(&mut only, "Selected objects only"));
                 ui.horizontal(|ui| { ui.label("Scale"); ui.add(DragValue::new(&mut k).speed(0.01).range(0.0001..=10000.0)); });
                 if matches!(f, io::Fmt::Rbxm | io::Fmt::Rbxmx) {
-                    ui.horizontal(|ui| { ui.label("Max triangles per object"); ui.add(DragValue::new(&mut tris).speed(10).range(50..=20000)); });
-                    ui.add(Label::new(RichText::new("Roblox files can't hold custom meshes, so edited shapes are rebuilt from wedges. For real meshes, export GLB and bring it in with Studio's 3D importer.").color(DIM)).wrap());
+                    ui.horizontal(|ui| { ui.label("Total source triangles"); ui.add(DragValue::new(&mut tris).speed(10).range(50..=20000)); });
+                    ui.add(Label::new(RichText::new("One anchored model. Name parts Body/Door to group them. Custom surfaces become wedges, so Studio may draw more triangles. Choose GLB for textured meshes.").color(DIM)).wrap());
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| if primary(ui, "Choose where to save").clicked() { go = true; });
@@ -925,21 +927,55 @@ impl App {
         if !self.link_open { return; }
         let mut open = true;
         if self.set.link_key.is_empty() { self.set.link_key = link::new_key(); }
-        Window::new(RichText::new("Connect an AI").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(is_side(ctx)).max_height(ctx.screen_rect().height() - if is_side(ctx) { 60.0 } else { 0.0 }).open(&mut open).show(ctx, |ui| {
+        Window::new(RichText::new("AI connections").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(true).max_height((ctx.screen_rect().height()-62.).max(130.)).open(&mut open).show(ctx, |ui| {
             ui.set_width((ctx.screen_rect().width() - 40.0).min(460.0));
             ui.add_space(4.0);
-            for (n, s) in ["Tap Copy link.", "In ChatGPT, Claude or Gemini, open the settings, find Connectors or Apps, and add a custom one. Paste the link there.", if MOBILE { "Ask the AI to connect, then come back here and tap Approve." } else { "Ask the AI to build something." }, if MOBILE && !self.set.link_rest { "Ask it to build. You can leave RuForma Studio, and it keeps building in the background." } else if MOBILE { "Ask it to build, then switch back here right away." } else { "Tap Approve when RuForma Studio asks." }].iter().enumerate() {
-                ui.horizontal_top(|ui| { ui.label(RichText::new(format!("{}", n + 1)).font(bold(14.0)).color(Color32::WHITE)); ui.add(Label::new(RichText::new(*s).color(DIM)).wrap()); });
+            let form = Id::new("worker setup");
+            let active = self.set.link_host != link::HOST;
+            let (mut custom,mut address) = ctx.data(|d|d.get_temp::<(bool,String)>(form))
+                .unwrap_or_else(||(active,if active {self.set.link_host.clone()} else {String::new()}));
+            ui.label(RichText::new("MCP SERVER").font(bold(12.)).color(RED));
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut custom,false,"Built-in");
+                ui.selectable_value(&mut custom,true,"My Cloudflare Worker");
+            });
+            if custom {
+                ui.add(Label::new("Deploy the RuForma Worker on your account, then paste its HTTPS address.").wrap());
+                ui.hyperlink_to("Worker source and setup guide","https://github.com/imnotnathan99-dev/RuForma-Studio/tree/app-build-1.0.13/mcp");
+                ui.add(TextEdit::singleline(&mut address).hint_text("https://my-studio.account.workers.dev").desired_width(f32::INFINITY).margin(vec2(8.,7.)));
             }
-            ui.add_space(10.0);
+            ctx.data_mut(|d| d.insert_temp(form,(custom,address.clone())));
+            let next = if custom {link::worker(&address)} else {Ok(link::HOST.to_owned())};
+            if let Err(e) = &next { ui.label(RichText::new(e.as_str()).color(HOT)); }
+            let pending = next.as_ref().ok() != Some(&self.set.link_host);
+            if pending {
+                ui.add(Label::new("Switching creates a new private link and clears approvals.").wrap());
+                if ui.add_enabled_ui(next.is_ok(),|ui|primary(ui,"Switch server")).inner.clicked() {
+                    if let Ok(host)=next {
+                        self.set.link_on=false;
+                        self.link=None;
+                        self.set.link_host=host;
+                        self.set.link_key=link::new_key();
+                        self.set.link_ok.clear();
+                        self.knocks.clear();
+                        self.held.clear();
+                        self.set.save();
+                        ctx.data_mut(|d|d.remove::<(bool,String)>(form));
+                        ctx.request_repaint();
+                    }
+                }
+            }
+            ui.separator();
+            ui.label(RichText::new("ACTIVE SERVER").font(bold(12.)).color(RED));
+            ui.add(Label::new(self.set.link_host.as_str()).wrap());
             let base = link::base(&self.set.link_host);
             ui.horizontal(|ui| {
-                if ui.add_enabled_ui(base.is_ok(), |ui| primary(ui, "Copy link")).inner.clicked() { if let Ok(b) = &base { ctx.copy_text(format!("{}/mcp/{}", b.replacen("ws", "http", 1), self.set.link_key)); self.set.link_on = true; self.set.save(); self.ed.say("Link copied"); } }
+                if ui.add_enabled_ui(!pending && base.is_ok(), |ui| primary(ui, "Copy link")).inner.clicked() { if let Ok(b) = &base { ctx.copy_text(format!("{}/mcp/{}", b.replacen("ws", "http", 1), self.set.link_key)); self.set.link_on = true; self.set.save(); self.ed.say("Link copied"); } }
                 if btn(ui, "New link").on_hover_text("The old link stops working").clicked() { self.set.link_key = link::new_key(); self.set.link_ok.clear(); self.knocks.clear(); self.held.clear(); self.link = None; self.set.save(); self.ed.say("New link made. The old one no longer works"); }
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if self.set.link_on { if btn(ui, "Disconnect").clicked() { self.set.link_on = false; self.set.save(); } } else if ui.add_enabled_ui(base.is_ok(), |ui| btn(ui, "Connect")).inner.clicked() { self.set.link_on = true; self.link = None; self.set.save(); }
+                if self.set.link_on { if btn(ui, "Disconnect").clicked() { self.set.link_on = false; self.set.save(); } } else if ui.add_enabled_ui(!pending && base.is_ok(), |ui| btn(ui, "Connect")).inner.clicked() { self.set.link_on = true; self.link = None; self.set.save(); }
                 let (c, s) = match (self.set.link_on, self.link.as_ref().map(|l| l.state())) { (false, _) => (DIM, match &base { Err(e) => e.clone(), _ => "Off".into() }), (_, Some(link::State::On)) => (AXIS[1], "Online".into()), (_, Some(link::State::Failed(e))) => (HOT, e), _ => (DIM, "Connecting".into()) };
                 let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
                 ui.painter().circle_filled(r.center(), 4.0, c);
@@ -965,10 +1001,12 @@ impl App {
             }
             ui.add_space(8.0);
             ui.separator();
-            ui.label("Server");
-            let e = ui.add_enabled(!self.set.link_on, TextEdit::singleline(&mut self.set.link_host).hint_text(link::HOST).desired_width(f32::INFINITY).margin(vec2(8.0, 6.0)));
-            if e.lost_focus() { if self.set.link_host.trim().is_empty() { self.set.link_host = link::HOST.into(); } self.set.save(); }
-            ui.add(Label::new(RichText::new("Keep your link private.").color(DIM)).wrap());
+            ui.add(Label::new("Copy the link into your AI’s MCP settings. Ask it to connect, then approve the request here. Keep your link private.").wrap());
+            ui.collapsing("AI modeling workflow",|ui| {
+                let brief = "Use get_scene first. Build in small batches with the available RuForma tools, Z up. Keep each part in world space. Use names like Vehicle/Body/Door for Roblox grouping. Budget under 20,000 source triangles total, check modifiers, materials, and placement with get_scene and screenshots. Ask before replacing existing work.";
+                ui.add(Label::new(brief).wrap());
+                if btn(ui,"Copy modeling instructions").clicked() {ctx.copy_text(brief.to_owned());}
+            });
             ui.add_space(4.0);
         });
         self.link_open = open && !ctx.input(|i| i.key_pressed(Key::Escape));

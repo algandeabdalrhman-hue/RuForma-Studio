@@ -377,6 +377,19 @@ impl Panels {
         });
         let mut skin = None;
         row(ui, "Ready-made", |ui| { ComboBox::from_id_salt("skin").width(ui.available_width() - 8.0).selected_text("Pick a texture").show_ui(ui, |ui| for t in crate::tex::PRESETS { if ui.selectable_label(false, t).clicked() { skin = Some(t); } }); });
+        head(ui,"Surface finishes");
+        ui.horizontal_wrapped(|ui| {
+            for (name, rgb, metal, rough) in [
+                ("Gold",[1.,0.77,0.34],1.,0.21),("Chrome",[0.89,0.91,0.94],1.,0.07),
+                ("Copper",[0.96,0.58,0.39],1.,0.26),("Lacquer",[0.78,0.025,0.055],0.32,0.15),
+                ("Porcelain",[0.95,0.94,0.90],0.,0.19),("Graphite",[0.24,0.25,0.27],0.72,0.42)] {
+                if btn(ui,name).clicked() {
+                    m.color=[rgb[0],rgb[1],rgb[2],1.]; m.metallic=metal; m.roughness=rough; m.emission=0.;
+                    ed.shading=crate::render::Shading::Material;
+                    ch=Some("Surface finish");
+                }
+            }
+        });
         head(ui, "Presets");
         ui.horizontal_wrapped(|ui| for (n, me, ro, gl, al) in [("Plastic", 0.0, 0.45, 0.0, 1.0), ("Metal", 1.0, 0.25, 0.0, 1.0), ("Rubber", 0.0, 0.95, 0.0, 1.0), ("Glass", 0.0, 0.05, 0.0, 0.3), ("Neon", 0.0, 0.5, 1.5, 1.0)] { if btn(ui, n).clicked() { (m.metallic, m.roughness, m.emission, m.color[3]) = (me, ro, gl, al); ch = Some("Material Preset"); } });
         if ed.shading != crate::render::Shading::Material { ui.add_space(6.0); if btn(ui, "Switch to Material view").clicked() { ed.shading = crate::render::Shading::Material; } }

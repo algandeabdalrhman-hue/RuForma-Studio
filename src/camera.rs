@@ -17,7 +17,7 @@ pub struct Camera {
     goal: Option<(Vec3, f32, f32, f32)>,
 }
 impl Default for Camera {
-    fn default() -> Self { Camera { target: Vec3::ZERO, dist: 11.0, yaw: -0.9, pitch: 0.32, ortho: false, fov: 0.90, kick: 0.0, aspect: 0.0, goal: None } }
+    fn default() -> Self { Camera { target: Vec3::new(0.,0.,2.), dist: 26.0, yaw: -0.7707963, pitch: 0.5707963, ortho: false, fov: 50f32.to_radians(), kick: 0.0, aspect: 0.0, goal: None } }
 }
 impl Camera {
     pub fn forward(&self) -> Vec3 { let (sp, cp) = self.pitch.sin_cos(); let (sy, cy) = self.yaw.sin_cos(); -Vec3::new(cp * cy, cp * sy, sp) }
@@ -60,7 +60,7 @@ impl Camera {
     /// Turn in place, like a first-person view.
     pub fn look(&mut self, d: Vec2) {
         let e = self.eye();
-        self.orbit(d * 0.55);
+        self.orbit(d * (0.0046 / 0.0075));
         self.target = e + self.forward() * self.dist;
     }
     pub fn pan(&mut self, d: Vec2, h: f32) {
@@ -76,7 +76,18 @@ impl Camera {
     pub fn fly_touch(&mut self, v: Vec3, dt: f32) {
         self.goal = None;
         let direction = self.right() * v.x + self.forward() * v.y + Vec3::Z * v.z;
-        self.target += direction * dt * self.dist.clamp(2.0, 32.0) * 1.35;
+        self.target += direction * dt * (8.0 + self.eye().z.max(0.) * 0.35);
+        self.above_floor();
+    }
+    pub fn above_floor(&mut self) {
+        self.target.z += (0.4 - self.eye().z).max(0.);
+    }
+    pub fn gesture(&mut self, zoom: f32, pan: Vec2, speed: f32, orbit: bool) {
+        self.goal = None;
+        if orbit || self.ortho { self.zoom(1.0 / zoom); }
+        else { self.target += self.forward() * zoom.ln() * 180. * (0.012 + self.dist * 0.0035) * speed; }
+        self.target += (self.up()*pan.y - self.right()*pan.x) * (0.01 + self.dist*0.0022) * speed.max(0.6);
+        if !self.ortho { self.above_floor(); }
     }
     pub fn fly(&mut self, v: Vec3, dt: f32) {
         if v == Vec3::ZERO { return; }
@@ -124,6 +135,17 @@ impl Camera {
 #[cfg(test)]
 mod t {
     use super::*;
+    #[test]
+    fn studio_look_and_dolly() {
+        let mut c=Camera::default();
+        let eye=c.eye();
+        c.look(Vec2::new(100.,10.));
+        assert!(c.eye().distance(eye)<1e-4);
+        c.gesture(1.2,Vec2::ZERO,1.,false);
+        assert!((c.eye()-eye).dot(c.forward())>0.);
+        c.fly_touch(Vec3::NEG_Z,100.);
+        assert!(c.eye().z>0.39);
+    }
     #[test]
     fn framing_keeps_the_chosen_view() {
         let mut c = Camera::default();

@@ -118,44 +118,505 @@ float shade(vec3 p, vec3 n){ if(!sh) return 1.; vec3 c=(smat*vec4(p+n*soff,1.)).
 vec3 lamps(vec3 p, vec3 n){ vec3 c=vec3(0.); for(int i=0;i<nl;i++){ vec3 d=lp[i].xyz-p; float q=dot(d,d)/(lp[i].w*lp[i].w); if(q>=1.) continue; d=normalize(d); float k=(1.-q)*(1.-q)*max(dot(n,d),0.); if(lc[i].w>-1.5) k*=smoothstep(lc[i].w,mix(lc[i].w,1.,.25),dot(-d,ld[i])); c+=lc[i].rgb*k; } return c; }
 vec3 amb(vec3 n){ return mix(ambd,ambu,n.z*.5+.5); }
 ";
-const SKY_F: &str = "in vec3 a,b; uniform vec3 top, low, sund, sunc; out vec4 o;
-float hash(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
-float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x), mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x), f.y); }
-float fbm(vec2 p){ float v=0., k=.5; for(int i=0;i<5;i++){ v+=k*noise(p); p=p*2.03+vec2(17.1,9.2); k*=.5; } return v; }
+const SKY_F: &str = "in vec3 a,b; out vec4 o; uniform float time;
+
+#define MOBILE 1
+const float tod=15.;
+const float PI=3.14159265359;
+const float FAR=1800.0;
+
+const vec3 SUN_COLOR=vec3(1.0,0.80,0.44);
+const vec3 SKY_LIGHT=vec3(0.52,0.67,0.90);
+
+vec3 sunDirection(){
+  /* tod = hour of day (7..18). 15.0 = 3 PM: sun in the west, about 40 degrees up */
+  float a=clamp((tod-6.0)/12.0,0.0,1.0)*PI;
+  return normalize(vec3(-cos(a)*0.92,max(sin(a),0.05)*0.95,-0.30));
+}
+
+float saturate(float v){
+  return clamp(v,0.0,1.0);
+}
+
+float hash(vec2 p){
+  vec3 p3=fract(vec3(p.xyx)*0.1031);
+  p3+=dot(p3,p3.yzx+33.33);
+  return fract((p3.x+p3.y)*p3.z);
+}
+
+float noise(vec2 p){
+  vec2 i=floor(p);
+  vec2 f=fract(p);
+
+  f=f*f*(3.0-2.0*f);
+
+  return mix(
+    mix(hash(i),hash(i+vec2(1,0)),f.x),
+    mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),
+    f.y
+  );
+}
+
+float fbm(vec2 p){
+  float v=0.0;
+  float a=0.5;
+
+  mat2 m=mat2(
+    1.62,1.18,
+    -1.18,1.62
+  );
+
+  #if MOBILE
+  for(int i=0;i<4;i++){
+  #else
+  for(int i=0;i<6;i++){
+  #endif
+    v+=a*noise(p);
+    p=m*p+vec2(17.32,9.18);
+    a*=0.5;
+  }
+
+  return v;
+}
+
+vec3 skyBase(vec3 rd){
+  vec3 sun=sunDirection();
+
+  float h=max(rd.y,0.0);
+  float mu=max(dot(rd,sun),0.0);
+
+  vec3 horizon=vec3(0.52,0.70,0.97);
+  vec3 middle=vec3(0.14,0.42,0.92);
+  vec3 zenith=vec3(0.04,0.22,0.74);
+
+  vec3 col=mix(
+    horizon,middle,
+    smoothstep(0.0,0.38,h)
+  );
+
+  col=mix(
+    col,zenith,
+    smoothstep(0.22,0.96,h)
+  );
+
+  float rayleigh=0.75*(1.0+mu*mu);
+
+  col+=vec3(0.032,0.056,0.102)
+      *rayleigh*exp(-h*3.5);
+
+  float g=0.76;
+
+  float mie=(1.0-g*g)/
+    pow(max(1.0+g*g-2.0*g*mu,0.001),1.5);
+
+  col+=SUN_COLOR*mie*0.018;
+
+  col+=SUN_COLOR*pow(mu,3.0)*0.045;
+  col+=SUN_COLOR*pow(mu,18.0)*0.20;
+  col+=SUN_COLOR*pow(mu,160.0)*1.45;
+  col+=SUN_COLOR*pow(mu,1300.0)*4.6;
+
+  float disk=smoothstep(
+    0.99984,
+    0.99994,
+    mu
+  );
+
+  col+=vec3(1.0,0.93,0.74)*disk*30.0;
+
+  return col;
+}
+
+vec3 sky(vec3 rd){
+  vec3 col=skyBase(rd);
+
+  if(rd.y>0.012){ /* a bit of clouds: sparse cumulus */
+    vec3 sun=sunDirection();
+
+    vec2 p=rd.xz/(rd.y+0.095)*1.38;
+
+    p+=vec2(time*0.006,time*0.0018);
+
+    float n=fbm(p);
+
+    float shape=smoothstep(
+      0.585,0.80,n
+    );
+
+    float fade=smoothstep(
+      0.012,0.17,rd.y
+    );
+
+    float detail=noise(p*8.0);
+
+    float density=saturate(
+      shape+detail*0.07-0.025
+    );
+
+    float lightSample=fbm(
+      p+sun.xz*0.18
+    );
+
+    float lighting=clamp(
+      0.68+(n-lightSample)*3.2,
+      0.12,1.0
+    );
+
+    vec3 darkCloud=vec3(0.48,0.60,0.78);
+    vec3 brightCloud=vec3(1.62,1.65,1.68);
+
+    vec3 clouds=mix(
+      darkCloud,
+      brightCloud,
+      lighting
+    );
+
+    float silver=pow(
+      max(dot(rd,sun),0.0),
+      14.0
+    );
+
+    clouds+=SUN_COLOR*silver*1.1;
+
+    col=mix(
+      col,
+      clouds,
+      density*fade*0.94
+    );
+  }
+
+  return col;
+}
+
+
 void main(){
-  vec3 d=normalize(b-a);
-  float h=clamp(d.z,0.,1.);
-  float s=max(dot(d,sund),0.);
-  vec3 c=mix(low,top,pow(h,.48));
-  c+=vec3(.09,.08,.04)*exp(-h*11.);
-  vec2 q=d.xy/(h+.115)*1.16+vec2(3.7,1.3);
-  float n=fbm(q);
-  float cloud=smoothstep(.49,.71,n)*smoothstep(.025,.22,h);
-  vec3 shade=mix(vec3(.59,.72,.89),vec3(1.06,1.04,1.),smoothstep(.50,.68,n));
-  float edge=cloud*(1.-cloud)*4.;
-  c=mix(c,shade,cloud)+edge*vec3(.10,.12,.14)*(.45+.55*pow(s,5.));
-  c+=(vec3(1.,.91,.77)*pow(s,9.)*.16+sunc*(pow(s,90.)*.32+pow(s,920.)*.85+smoothstep(.99983,.99992,s)*4.))*(1.-.8*cloud);
-  o=vec4(pow(clamp(c,0.,1.),vec3(1./2.2)),1.); }";
+ vec3 d=normalize(b-a);
+ vec3 c=sky(vec3(d.x,d.z,-d.y));
+ c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);
+ o=vec4(pow(clamp(c,0.,1.),vec3(1./2.2)),1.);
+}";
 /// Half the width of the baseplate, and the size of one square.
 pub const PLATE: f32 = 1024.0;
 const PLATE_V: &str = "uniform mat4 vp; out vec3 wp; void main(){ vec2 q=vec2((gl_VertexID&1)==0?-1.:1.,(gl_VertexID&2)==0?-1.:1.); wp=vec3(q*SIZE,0.); gl_Position=vp*vec4(wp,1.); }";
-const PLATE_F: &str = "in vec3 wp; uniform vec3 eye, low; uniform float fog; out vec4 o;
+const PLATE_F: &str = "in vec3 wp; uniform vec3 eye; out vec4 o;
+
+#define MOBILE 1
+const float tod=15.;
+const float PI=3.14159265359;
+const float FAR=1800.0;
+
+const vec3 SUN_COLOR=vec3(1.0,0.80,0.44);
+const vec3 SKY_LIGHT=vec3(0.52,0.67,0.90);
+
+vec3 sunDirection(){
+  /* tod = hour of day (7..18). 15.0 = 3 PM: sun in the west, about 40 degrees up */
+  float a=clamp((tod-6.0)/12.0,0.0,1.0)*PI;
+  return normalize(vec3(-cos(a)*0.92,max(sin(a),0.05)*0.95,-0.30));
+}
+
+float saturate(float v){
+  return clamp(v,0.0,1.0);
+}
+
+float hash(vec2 p){
+  vec3 p3=fract(vec3(p.xyx)*0.1031);
+  p3+=dot(p3,p3.yzx+33.33);
+  return fract((p3.x+p3.y)*p3.z);
+}
+
+float noise(vec2 p){
+  vec2 i=floor(p);
+  vec2 f=fract(p);
+
+  f=f*f*(3.0-2.0*f);
+
+  return mix(
+    mix(hash(i),hash(i+vec2(1,0)),f.x),
+    mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),
+    f.y
+  );
+}
+
+float fbm(vec2 p){
+  float v=0.0;
+  float a=0.5;
+
+  mat2 m=mat2(
+    1.62,1.18,
+    -1.18,1.62
+  );
+
+  #if MOBILE
+  for(int i=0;i<4;i++){
+  #else
+  for(int i=0;i<6;i++){
+  #endif
+    v+=a*noise(p);
+    p=m*p+vec2(17.32,9.18);
+    a*=0.5;
+  }
+
+  return v;
+}
+
+vec3 skyBase(vec3 rd){
+  vec3 sun=sunDirection();
+
+  float h=max(rd.y,0.0);
+  float mu=max(dot(rd,sun),0.0);
+
+  vec3 horizon=vec3(0.52,0.70,0.97);
+  vec3 middle=vec3(0.14,0.42,0.92);
+  vec3 zenith=vec3(0.04,0.22,0.74);
+
+  vec3 col=mix(
+    horizon,middle,
+    smoothstep(0.0,0.38,h)
+  );
+
+  col=mix(
+    col,zenith,
+    smoothstep(0.22,0.96,h)
+  );
+
+  float rayleigh=0.75*(1.0+mu*mu);
+
+  col+=vec3(0.032,0.056,0.102)
+      *rayleigh*exp(-h*3.5);
+
+  float g=0.76;
+
+  float mie=(1.0-g*g)/
+    pow(max(1.0+g*g-2.0*g*mu,0.001),1.5);
+
+  col+=SUN_COLOR*mie*0.018;
+
+  col+=SUN_COLOR*pow(mu,3.0)*0.045;
+  col+=SUN_COLOR*pow(mu,18.0)*0.20;
+  col+=SUN_COLOR*pow(mu,160.0)*1.45;
+  col+=SUN_COLOR*pow(mu,1300.0)*4.6;
+
+  float disk=smoothstep(
+    0.99984,
+    0.99994,
+    mu
+  );
+
+  col+=vec3(1.0,0.93,0.74)*disk*30.0;
+
+  return col;
+}
+
+float gridLine(vec2 p,float width){
+  vec2 derivative=max(
+    fwidth(p),
+    vec2(0.00001)
+  );
+
+  vec2 d=abs(fract(p-0.5)-0.5);
+
+  vec2 line=1.0-smoothstep(
+    vec2(width)-derivative*0.55,
+    vec2(width)+derivative*0.55,
+    d
+  );
+
+  float fade=1.0-smoothstep(
+    0.28,0.65,
+    max(derivative.x,derivative.y)
+  );
+
+  return max(line.x,line.y)*fade;
+}
+
+vec3 concrete(
+  vec3 p,
+  vec3 normal,
+  vec3 base,
+  float distance,
+  bool isGround
+){
+  vec2 st=p.xz;
+
+  if(abs(normal.x)>0.5)st=p.zy;
+  if(abs(normal.z)>0.5)st=p.xy;
+
+  float large=noise(st*0.27);
+  float medium=noise(st*2.8);
+  float fine=noise(st*24.0);
+
+  float nearFade=1.0-smoothstep(
+    12.0,85.0,distance
+  );
+
+  float variation=
+    (large-0.5)*0.085+
+    (medium-0.5)*0.04+
+    (fine-0.5)*0.035*nearFade;
+
+  vec3 col=base+variation;
+
+  if(isGround){
+    vec2 tile=st/4.0;
+
+    float checker=mod(
+      floor(tile.x)+floor(tile.y),2.0
+    );
+
+    float tileFade=1.0-smoothstep(
+      50.0,180.0,distance
+    );
+
+    col+=(checker-0.5)*0.05*tileFade;
+
+    float studs=gridLine(st,0.02)*(1.0-smoothstep(6.0,36.0,distance));
+    float seam=gridLine(st/4.0,0.02);
+    float major=gridLine(st/16.0,0.008);
+
+    col*=1.0-studs*0.14;
+
+    col=mix(
+      col,col*0.28,
+      seam*0.95
+    );
+
+    col=mix(
+      col,
+      vec3(0.07,0.065,0.055),
+      major*0.85
+    );
+
+    float weather=noise(st*0.07+4.7);
+
+    col*=0.95+weather*0.1;
+  }
+  else{
+    float seam=gridLine(st/4.0,0.002);
+
+    col*=1.0-seam*0.18;
+  }
+
+  return max(col,vec3(0.035));
+}
+
+vec3 fresnelSchlick(
+  float cosine,vec3 F0
+){
+  return F0+(1.0-F0)*
+    pow(1.0-cosine,5.0);
+}
+
+float distributionGGX(
+  float NdotH,float roughness
+){
+  float a=roughness*roughness;
+  float a2=a*a;
+
+  float d=NdotH*NdotH*
+    (a2-1.0)+1.0;
+
+  return a2/max(PI*d*d,0.0001);
+}
+
+float geometrySchlick(
+  float NdotV,float roughness
+){
+  float r=roughness+1.0;
+  float k=(r*r)/8.0;
+
+  return NdotV/
+    max(NdotV*(1.0-k)+k,0.0001);
+}
+
+vec3 lighting(
+  vec3 p,
+  vec3 normal,
+  vec3 view,
+  vec3 albedo,
+  int hitID
+){
+  vec3 light=sunDirection();
+
+  vec3 halfVector=normalize(
+    view+light+vec3(0.00001)
+  );
+
+  float NdotL=max(dot(normal,light),0.0);
+  float NdotV=max(dot(normal,view),0.001);
+  float NdotH=max(dot(normal,halfVector),0.0);
+  float HdotV=max(dot(halfVector,view),0.0);
+
+
+  float ao=1.;
+  float shadow=shade(wp,vec3(0.,0.,1.));
+  float roughness=hitID<0?0.72:0.62;
+
+  vec3 F0=vec3(0.035);
+
+  vec3 F=fresnelSchlick(
+    HdotV,F0
+  );
+
+  float D=distributionGGX(
+    NdotH,roughness
+  );
+
+  float G=
+    geometrySchlick(NdotV,roughness)*
+    geometrySchlick(NdotL,roughness);
+
+  vec3 specular=
+    D*G*F/max(4.0*NdotV*NdotL,0.001);
+
+  vec3 diffuse=(1.0-F)*albedo/PI;
+
+  vec3 direct=
+    (diffuse+specular)*
+    SUN_COLOR*6.8*NdotL*shadow;
+
+  float hemisphere=
+    normal.y*0.5+0.5;
+
+  vec3 indirect=mix(
+    vec3(0.34,0.27,0.17),
+    SKY_LIGHT,
+    hemisphere
+  );
+
+  indirect*=albedo*ao*0.76;
+
+  vec3 bounce=
+    vec3(0.20,0.165,0.12)*
+    albedo*
+    (1.0-max(normal.y,0.0))*
+    ao;
+
+  vec3 reflected=reflect(-view,normal);
+
+  vec3 environment=skyBase(
+    vec3(
+      reflected.x,
+      max(reflected.y,0.025),
+      reflected.z
+    )
+  );
+
+  vec3 reflection=
+    min(environment,vec3(2.2))*
+    fresnelSchlick(NdotV,F0)*
+    (1.0-roughness)*ao*0.42;
+
+  return direct+indirect+bounce+reflection;
+}
+
+
 void main(){
-  vec3 n=vec3(0.,0.,1.);
-  // Seamless cast concrete. Fade the fine aggregate before it aliases.
-  vec2 q=wp.xy;
-  float footprint=max(length(dFdx(q)),length(dFdy(q)));
-  vec2 cell=floor(q*72.);
-  vec3 hash3=fract(cell.xyx*vec3(.1031,.1030,.0973));
-  hash3+=dot(hash3,hash3.yzx+33.33);
-  float grit=(fract((hash3.x+hash3.y)*hash3.z)-.5)*(1.-smoothstep(.004,.023,footprint));
-  float cloud=sin(q.x*.73+sin(q.y*1.05))*sin(q.y*.42-q.x*.27);
-  vec3 albedo=vec3(.32,.33,.345)*(1.+.035*cloud+.12*grit);
-  float sun=shade(wp,n);
-  vec3 v=(eye-wp)/max(length(eye-wp),.001);
-  float sheen=pow(max(dot(reflect(-sund,n),v),0.),10.);
-  vec3 c=albedo*(amb(n)+sunc*max(sund.z,0.)*sun+lamps(wp,n))+.045*sheen*sun*sunc;
-  float d=length(wp-eye)/fog; c=mix(c,low,1.-exp(-d*d)); o=vec4(film(c),1.); }";
+ vec3 p=vec3(wp.x,wp.z,-wp.y);
+ vec3 v=eye-wp;
+ vec3 a=concrete(p,vec3(0.,1.,0.),vec3(.285,.31,.355),length(v),true);
+ vec3 c=lighting(p,vec3(0.,1.,0.),normalize(vec3(v.x,v.z,-v.y)),a,-1);
+ o=vec4(film(c+a*lamps(wp,vec3(0.,0.,1.))),1.);
+}";
 const LIT_V: &str = "layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 uv; layout(location=3) in float mk;
 uniform mat4 vp, model; uniform mat3 nm; out vec3 wp, wn; out vec2 vuv; out float vmk;
 void main(){ vec4 w = model*vec4(p,1.); wp=w.xyz; wn=nm*n; vuv=uv; vmk=mk; gl_Position=vp*w; }";
@@ -170,7 +631,7 @@ vec3 env(vec3 p, vec3 d, float r, float s){
   c=mix(c,ambu*1.1+sunc*.75,smoothstep(.05,.75,n)*smoothstep(.03,.3,up)*.6*g);
   vec3 f=ambd;
   if(floor_on){ float t=max(p.z,0.)/max(-d.z,1e-3);
-    f=vec3(.32,.33,.345)*(ambu+sunc*max(sund.z,0.)*.8)*(1.-.55*exp(-t*1.4)); f=mix(low,f,exp(-t*.02)); }
+    f=vec3(.285,.31,.355)*(ambu+sunc*max(sund.z,0.)*.8)*(1.-.55*exp(-t*1.4)); f=mix(low,f,exp(-t*.02)); }
   c=mix(f,c,smoothstep(-.02-r*.6,.02+r*.6,d.z)); c=mix(c,amb(d),r*r);
   float a=max(dot(d,sund),0.); return c+sunc*(s*pow(a,mix(900.,4.,sqrt(r)))*mix(9.,.35,sqrt(r))+pow(a,10.)*.5*g*smoothstep(-.1,.1,d.z)); }
 void main(){
@@ -189,6 +650,15 @@ void main(){
     vec3 f0=mix(vec3(mix(.05,.04,smoothstep(.1,.5,r))),a,m); vec3 F=f0+(max(vec3((1.-r)*(.6+.4*m)),f0)-f0)*pow(1.-nv,5.);
     vec3 R=reflect(-V,N); float k=max(dot(N,sund),0.), q=k>0.?shade(wp,N):0.; vec3 s=env(wp,R,r,q);
     c=a*(1.-m)*(1.-F)*(amb(N)+sunc*k*q+lamps(wp,N)+ambu*.12*nv)+s*F*mix(1.,.75,r)+F*lamps(wp,R)*.5+a*mre.z*2.;
+    // GGX direct highlights. The sky reflection above supplies the broad lobe.
+    vec3 H=normalize(V+sund+vec3(.00001));
+    float nh=max(dot(N,H),0.), hv=clamp(dot(H,V),0.,1.);
+    float a2=max(r*r*r*r,.0002), den=nh*nh*(a2-1.)+1.;
+    float D=a2/(3.141593*den*den);
+    float gk=(r+1.)*(r+1.)*.125;
+    float G=nv/(nv*(1.-gk)+gk)*k/(k*(1.-gk)+gk);
+    vec3 fres=f0+(1.-f0)*pow(1.-hv,5.);
+    c+=min(vec3(12.),sunc*q*fres*(D*G/(4.*nv)));
     // See-through things turn into mirrors where they are looked at from the side.
     if(base.a<.999) base.a=mix(base.a,1.,clamp(max(F.r,max(F.g,F.b)),0.,1.));
     c=film(c);
@@ -487,6 +957,8 @@ impl Renderer {
                 gl.depth_mask(false);
                 gl.disable(glow::DEPTH_TEST);
                 gl.use_program(Some(self.sky));
+                static CLOCK: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+                gl.uniform_1_f32(u(self.sky,"time").as_ref(), CLOCK.get_or_init(std::time::Instant::now).elapsed().as_secs_f32());
                 gl.uniform_matrix_4_f32_slice(u(self.sky, "ivp").as_ref(), false, &m.inverse().to_cols_array());
                 for (n, v) in [("top", day.top), ("low", day.low), ("sund", day.dir), ("sunc", day.sun)] { gl.uniform_3_f32(u(self.sky, n).as_ref(), v.x, v.y, v.z); }
                 gl.bind_vertex_array(Some(self.empty));

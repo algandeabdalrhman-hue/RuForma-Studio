@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sky { /** Hour of the day. */ pub time: f32, pub sun: f32, pub shadows: bool, pub base: bool }
-impl Default for Sky { fn default() -> Self { Sky { time: 13.0, sun: 1.25, shadows: true, base: true } } }
+impl Default for Sky { fn default() -> Self { Sky { time: 15.0, sun: 1.25, shadows: true, base: true } } }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Bulb { Point, Spot }
@@ -29,6 +29,11 @@ impl Sky {
     pub fn limit(&mut self) { self.time = if self.time.is_finite() { self.time.rem_euclid(24.0) } else { 14.0 }; self.sun = if self.sun.is_finite() { self.sun.clamp(0.0, 5.0) } else { 1.0 }; }
     pub fn day(&self) -> Day {
         let v = Vec3::new;
+        if self.time == 15.0 {
+            return Day { dir: v(0.92*0.70710677, 0.30, 0.95*0.70710677).normalize(),
+                sun:v(1.0,0.80,0.44)*self.sun, up:v(0.52,0.67,0.90)*0.76, down:v(0.34,0.27,0.17)*0.76,
+                top:v(0.04,0.22,0.74), low:v(0.52,0.70,0.97) };
+        }
         let a = (self.time - 6.0) / 12.0 * std::f32::consts::PI;
         let s = a.sin();
         let step = |a: f32, b: f32, x: f32| { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };

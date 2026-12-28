@@ -62,7 +62,19 @@ impl App {
         TopBottomPanel::top("tabs row").exact_height(if short { 32.0 } else { 38.0 }).frame(flat(8)).show_separator_line(false).show(ctx, |ui| ui.horizontal_centered(|ui| {
             for (g, c, t) in [(ph::ARROW_U_UP_LEFT, C::Undo, "Undo"), (ph::ARROW_U_UP_RIGHT, C::Redo, "Redo")] { if icon(ui, g, false, 30.0, t).clicked() { *act = Some(c); } }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if primary(ui, "Export").clicked() { *act = Some(C::Export); }
+                ui.menu_button(if self.view.orbit_mode { "Orbit" } else { "Look" }, |ui| {
+                    ui.label("Camera");
+                    if ui.selectable_value(&mut self.view.orbit_mode, false, "Look around").clicked() { ui.close_menu(); }
+                    if ui.selectable_value(&mut self.view.orbit_mode, true, "Orbit selection").clicked() {
+                        if !self.ed.sel.is_empty() { self.ed.frame_sel(); }
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    ui.label("Travel speed");
+                    for (index,name) in [(-2,"0.25x"),(-1,"0.5x"),(0,"1x"),(1,"2x"),(2,"4x"),(3,"8x")] {
+                        if ui.selectable_value(&mut self.view.speed_step,index,name).clicked() { ui.close_menu(); }
+                    }
+                });
                 for (g, c, t) in [(ph::PLUGS_CONNECTED, C::Link, "Connect an AI")] { if icon(ui, g, false, 30.0, t).clicked() { *act = Some(c); } }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ScrollArea::horizontal().id_salt("tabs scroll").scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.horizontal(|ui| {
@@ -74,6 +86,7 @@ impl App {
                             ui.painter().text(r.center(), Align2::CENTER_CENTER, n, font(13.5), if on || s.hovered() { Color32::WHITE } else { DIM });
                             s.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, on, *n));
                             if s.clicked() { self.pick_tab(i); ctx.data_mut(|d| d.insert_temp(id, i)); }
+                            if i == 2 && primary(ui,"Download").clicked() { *act = Some(C::Export); }
                         }
                     }));
                 });
@@ -82,7 +95,7 @@ impl App {
 
         let items: Vec<Item> = match tab {
             1 => vec![Cmd(C::AddKey,"Key"),Cmd(C::Attach,"Attach"),Cmd(C::Detach,"Detach"),Cmd(C::Record,"Record"),Sep,Cmd(C::Sfx,"Audio"),Cmd(C::FrameSel,"Focus")],
-            2 => vec![Cmd(C::ShadeM,"Material"),Cmd(C::UvWin,"UV layout"),Cmd(C::Checker,"Checker"),Cmd(C::Tab,"Edit"),Sep,Cmd(C::UvSmart,"Unwrap"),Cmd(C::UvBox,"Box UV"),Cmd(C::UvCyl,"Cylinder"),Cmd(C::UvSphere,"Sphere"),Cmd(C::UvView,"Project")],
+            2 => vec![Cmd(C::ShadeM,"Material"),Cmd(C::Panel,"Properties"),Cmd(C::UvWin,"UV layout"),Cmd(C::Checker,"Checker"),Cmd(C::Tab,"Edit"),Sep,Cmd(C::UvSmart,"Unwrap"),Cmd(C::UvBox,"Box UV"),Cmd(C::UvCyl,"Cylinder"),Cmd(C::UvSphere,"Sphere"),Cmd(C::UvView,"Project")],
             3 => vec![Cmd(C::Import,"Model"),Cmd(C::AddRef,"Reference"),Cmd(C::Open,"Project"),Cmd(C::Sfx,"Audio"),Sep,Cmd(C::Link,"AI link"),Cmd(C::SaveAs,"Save as"),Cmd(C::Export,"Export")],
             4 => vec![Cmd(C::Panel,"Panels"),Cmd(C::All,"Select all"),Cmd(C::None,"Clear"),Cmd(C::Hide,"Hide"),Cmd(C::Unhide,"Reveal"),Sep,Cmd(C::Join,"Join"),Cmd(C::SepLoose,"Separate"),Cmd(C::Dup,"Duplicate"),Cmd(C::Delete,"Delete"),Cmd(C::FrameAll,"Frame all")],
             _ => match if self.ed.vfx {4} else {match self.ed.mode {Mode::Edit=>2,Mode::Sculpt=>3,_=>0}} {
