@@ -23,7 +23,7 @@ struct Song { file: String, title: String, artist: String }
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
-struct Settings { intro_seen: bool, songs: Vec<Song>, recent: Vec<String>, hide_fps: bool, mute: bool, no_music: bool, link_host: String, link_key: String, link_on: bool, /** AIs the user approved for this link. */ link_ok: Vec<String>, /** Stop when the app leaves the screen. */ link_rest: bool }
+struct Settings { intro_seen: bool, songs: Vec<Song>, recent: Vec<String>, mute: bool, no_music: bool, link_host: String, link_key: String, link_on: bool, /** AIs the user approved for this link. */ link_ok: Vec<String>, /** Stop when the app leaves the screen. */ link_rest: bool }
 impl Settings {
     fn file() -> Option<PathBuf> { files::settings() }
     fn load() -> Self {
@@ -49,25 +49,6 @@ impl Settings {
 enum Stage { Loading, Menu, Editor }
 #[derive(Clone, PartialEq)]
 enum After { Menu, Quit, New(Start), Open(PathBuf) }
-
-/// Real frame times, measured from one drawn frame to the next.
-#[derive(Default)]
-struct Fps { last: Option<std::time::Instant>, dt: std::collections::VecDeque<f32>, shown: f32, at: f64 }
-impl Fps {
-    fn tick(&mut self, now: f64) {
-        let t = std::time::Instant::now();
-        if let Some(l) = self.last.replace(t) { self.dt.push_back((t - l).as_secs_f32()); }
-        while self.dt.len() > 90 { self.dt.pop_front(); }
-        // Refresh the number four times a second, or it is too quick to read.
-        if now - self.at > 0.25 { self.at = now; let (mut n, mut s) = (0, 0.0); for d in self.dt.iter().rev() { n += 1; s += d; if s > 0.5 { break; } } if n > 0 { self.shown = s / n as f32; } }
-    }
-    fn draw(&self, p: &Painter, at: Pos2) {
-        let ms = self.shown.max(1e-5) * 1000.0;
-        p.rect_filled(Rect::from_min_size(at - vec2(8.0, 4.0), vec2(68.0, 26.0)), 5.0, Color32::from_black_alpha(190));
-        let r = p.text(at, Align2::LEFT_TOP, format!("{:.0}", 1000.0 / ms), mono(15.0), if ms < 20.0 { GREEN } else if ms < 40.0 { YELLOW } else { RED });
-        p.text(pos2(r.right() + 5.0, r.bottom() - 1.0), Align2::LEFT_BOTTOM, "FPS", mono(10.5), DIM);
-    }
-}
 
 /// A picture an AI asked for: taken once the camera has settled.
 struct Shot { id: String, at: f64, asked: bool }
@@ -106,7 +87,6 @@ struct App {
     media: media::Media,
     sun_drag: bool,
     find: String,
-    fps: Fps,
     fx: Option<Fx>,
     add_at: Option<egui::Pos2>,
     presses: std::collections::VecDeque<(egui::Modifiers, Key)>,
@@ -163,7 +143,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fps: Default::default(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -376,7 +356,6 @@ impl App {
             C::Menu => self.leave(After::Menu, ctx, now),
             C::Search => self.search = Some(Default::default()),
             C::AddMenu => self.add_at = Some(ctx.pointer_hover_pos().unwrap_or(ctx.screen_rect().center())),
-            C::Fps => { self.set.hide_fps ^= true; self.set.save(); }
             C::Sound => { self.set.mute ^= true; self.set.save(); let s = if self.set.mute { "Sounds off" } else { "Sounds on" }; self.ed.say(s); }
             C::Music => self.music_open = true,
             C::Link => self.link_open = !self.link_open,
@@ -462,25 +441,24 @@ impl App {
         if self.ed.vfx && (!phone || self.sheet.is_none()) && !(side && typing) { self.clock(ctx, phone); }
         let edge = |m: Margin| egui::Frame::new().fill(PANEL).inner_margin(m);
         let wide = !phone || side;
-        if wide && self.ed.mode != Mode::Object { SidePanel::left("rail").exact_width(70.0).resizable(false).frame(edge(Margin { left: 5, right: 5, top: 8, bottom: 8 })).show(ctx, |ui| if let Some(c) = self.view.rail(ui, &mut self.ed, false, false) { act = Some(c); }); }
         let docks = self.side && wide && (!phone || ctx.screen_rect().width() >= 820.0) && (phone || !small);
         if docks {
             SidePanel::right("explorer").exact_width(if phone { 150.0 } else { 230.0 }).resizable(false).frame(edge(Margin::same(8))).show(ctx, |ui| self.panels.explorer(ui, &mut self.ed));
         }
         self.panels.split = true;
         SidePanel::left("side").default_width(if phone { 230.0 } else { 300.0 }).width_range(if phone { 210.0..=260.0 } else { 268.0..=460.0 }).frame(edge(Margin::same(if phone { 8 } else { 12 }))).show_animated(ctx, docks, |ui| { if let Some(c) = self.panels.show(ui, &mut self.ed, false) { act = Some(c); } });
+        if wide && (!phone || ctx.screen_rect().width() >= 820.0) && !typing {
+            SidePanel::left("viewport tools").exact_width(48.0).resizable(false)
+                .frame(edge(Margin::symmetric(4,6))).show(ctx, |ui| {
+                    if let Some(c)=self.view.rail(ui,&mut self.ed,false,true){act=Some(c);}
+                });
+        }
         CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ctx, |ui| {
             let r = ui.available_rect_before_wrap();
             self.view_rect = r;
             let free = !typing && self.search.is_none();
             if let Some(c) = self.view.show(ui, &mut self.ed, &self.rd, free) { act = Some(c); }
             self.chrome(ctx, r, now);
-            let p = ui.painter().with_clip_rect(r);
-            if !self.set.hide_fps { self.fps.draw(&p, r.right_bottom() - vec2(78.0, 30.0)); }
-            if !phone { for (k, at, al) in [(0, r.left_top() + vec2(12.0, 12.0), Align2::LEFT_TOP), (1, r.right_top() + vec2(-12.0, 12.0), Align2::RIGHT_TOP)] {
-                if k == 0 && self.ed.mode == Mode::Sculpt { continue; }
-                Area::new(Id::new(("viewbar", k))).order(Order::Middle).pivot(al).fixed_pos(at).show(ctx, |ui| egui::Frame::new().fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(6).inner_margin(3).show(ui, |ui| self.viewbar(ui, k == 1, &mut act)));
-            } }
             if self.sheet.is_none() || !phone { self.panels.last_op(ctx, &mut self.ed, r); }
         });
         if let Some(p) = self.add_at {
@@ -568,7 +546,7 @@ impl App {
         }); });
     }
     /// Is this toggle on?
-    fn live(&self, c: C) -> bool { match c { C::Fps => !self.set.hide_fps, C::Sound => !self.set.mute, C::Music => !self.set.no_music, C::Panel => self.side, C::Refs => !self.media.hide_refs, C::Grid => self.ed.grid, C::Wire => self.ed.wire, C::Xray => self.ed.xray, C::Ortho => self.ed.cam.ortho, C::Vfx => self.ed.vfx, C::Anim => self.ed.anim, C::Base => self.ed.scene.sky.base, C::Shadows => self.ed.scene.sky.shadows, C::Lighting => self.sun_open, C::Snap => self.ed.snap, C::Prop => self.ed.prop_edit, C::ShadeW => self.ed.shading == render::Shading::Wire, C::ShadeS => self.ed.shading == render::Shading::Solid, C::ShadeM => self.ed.shading == render::Shading::Material, _ => false } }
+    fn live(&self, c: C) -> bool { match c { C::Sound => !self.set.mute, C::Music => !self.set.no_music, C::Panel => self.side, C::Refs => !self.media.hide_refs, C::Wire => self.ed.wire, C::Xray => self.ed.xray, C::Ortho => self.ed.cam.ortho, C::Vfx => self.ed.vfx, C::Anim => self.ed.anim, C::Base => self.ed.scene.sky.base, C::Shadows => self.ed.scene.sky.shadows, C::Lighting => self.sun_open, C::Snap => self.ed.snap, C::Prop => self.ed.prop_edit, C::ShadeW => self.ed.shading == render::Shading::Wire, C::ShadeS => self.ed.shading == render::Shading::Solid, C::ShadeM => self.ed.shading == render::Shading::Material, _ => false } }
 
     /// Phone chrome: modes on top; tools, five big buttons and a pull-up sheet within thumb reach.
     fn phone_bars(&mut self, ctx: &Context, act: &mut Option<C>) {
@@ -594,7 +572,7 @@ impl App {
         if side {
             if !typing {
                 SidePanel::right("nav side").exact_width(72.0).resizable(false).frame(bar(0)).show(ctx, |ui| nav(ui));
-                SidePanel::left("tools side").exact_width(70.0).resizable(false).frame(egui::Frame::new().fill(BG).inner_margin(5)).show(ctx, |ui| if let Some(c) = self.view.rail(ui, &mut self.ed, true, true) { *act = Some(c); });
+                SidePanel::left("tools side").exact_width(50.0).resizable(false).frame(egui::Frame::new().fill(BG).inner_margin(5)).show(ctx, |ui| if let Some(c) = self.view.rail(ui, &mut self.ed, true, true) { *act = Some(c); });
             }
         } else {
             TopBottomPanel::bottom("nav").exact_height(62.0).frame(bar(0)).show(ctx, |ui| nav(ui));
@@ -651,7 +629,6 @@ impl App {
                 ui.add(Separator::default().vertical().spacing(9.0));
                 if icon(ui, ph::SCAN, ed.xray, 32.0, "X-ray (Alt Z)").clicked() { ed.xray = !ed.xray; }
                 if icon(ui, ph::POLYGON, ed.wire, 32.0, "Show wires").clicked() { ed.wire = !ed.wire; }
-                if icon(ui, ph::GRID_FOUR, ed.grid, 32.0, "Grid").clicked() { ed.grid = !ed.grid; }
                 if icon(ui, ph::PERSPECTIVE, !ed.cam.ortho, 32.0, "Perspective (5)").clicked() { ed.cam.ortho = !ed.cam.ortho; }
                 if icon(ui, ph::CORNERS_OUT, false, 32.0, "Frame selected (.)").clicked() { *act = Some(C::FrameSel); }
             }
@@ -1008,9 +985,6 @@ impl App {
         if self.t0 < 0.0 { self.t0 = now; }
         self.welcome();
         self.sound.music(!self.set.mute && !self.set.no_music && self.stage!=Stage::Editor && ctx.input(|i|i.focused));
-        self.fps.tick(now);
-        // A live counter needs live frames; let the machine rest when the window is in the background.
-        if self.stage == Stage::Editor && !self.set.hide_fps && ctx.input(|i| i.focused) { ctx.request_repaint(); }
         let toasts = self.ed.toast.last().map(|t| t.2);
         let t = (now - self.t0) as f32;
         // The renderer compiles behind the loading screen, once its first frames are up.
@@ -1070,7 +1044,7 @@ impl App {
         if self.stage != Stage::Loading { self.knock(ctx, now); }
         if self.stage != Stage::Loading { self.about_window(ctx); update::window(ctx); }
         if self.stage!=Stage::Loading {
-            presence::draw(ctx,if self.stage==Stage::Editor {Some(self.view_rect)} else {None},self.set.hide_fps);
+            presence::draw(ctx,if self.stage==Stage::Editor {Some(self.view_rect)} else {None});
             #[cfg(target_os="android")]
             update::startup(ctx);
         }

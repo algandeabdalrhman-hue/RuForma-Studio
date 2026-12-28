@@ -106,12 +106,12 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
     let p = ui.painter().clone();
     p.rect_filled(r, 0.0, BG);
     backdrop(ui, fade(Color32::from_gray(64), ease(t / 1.4)));
-    glow(&p,r.center()+vec2(-r.width()*0.32,16.0*t.sin()),r.width()*0.54,Color32::from_rgba_unmultiplied(255,83,25,85));
-    glow(&p,r.right_center(),r.width()*0.6,Color32::from_rgba_unmultiplied(94,48,245,108));
+    glow(&p,r.center()+vec2(-r.width()*0.32,16.0*t.sin()),r.width()*0.54,Color32::from_rgba_unmultiplied(221,8,30,100));
+    glow(&p,r.right_center(),r.width()*0.6,Color32::from_rgba_unmultiplied(151,0,20,103));
     for i in 1..42 {
         let f=i as f32;
         let pos=r.min+vec2(r.width()*(f*0.618+t*0.006).fract(),r.height()*(1.-(f*0.423+t*(0.016+0.002*(f%7.))).fract()));
-        p.circle_filled(pos,1.+f%2.,Color32::from_rgba_unmultiplied(255,184,97,90));
+        p.circle_filled(pos,1.+f%2.,Color32::from_rgba_unmultiplied(255,42,57,90));
     }
     let narrow = r.width() < 520.0;
     let low = r.height() < 480.0;
@@ -126,9 +126,9 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
     let width = (r.width() - 2.0 * pad).min(1050.0);
     let x = r.center().x - width * 0.5;
     let top = r.top() + 30.0;
-    let red = Color32::from_rgb(255, 87, 65);
+    let red = Color32::from_rgb(255, 47, 65);
     let header = Rect::from_min_size(r.min, vec2(r.width(), 60.0));
-    p.rect_filled(header, 0.0, Color32::from_rgb(15,15,18));
+    p.rect_filled(header, 0.0, Color32::from_rgb(6,6,7));
     logo(&p, tex, Rect::from_center_size(pos2(x+20.0,top),Vec2::splat(40.0)),1.0,0.0,TEXT);
     let labels = width > 690.0;
     if width > 405.0 {
@@ -140,7 +140,7 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
     for (i,(icon,title,action)) in actions.into_iter().take(n).enumerate() {
         let b = Rect::from_min_size(pos2(x+width-stride*(n-i) as f32,top-20.0),vec2(stride-3.0,40.0));
         let q = button(ui,b,title).on_hover_text(title);
-        if q.hovered() || i==0 { p.rect_filled(b,7.0,if i==0 {Color32::from_rgb(145,35,32)} else {HOVER}); }
+        if q.hovered() || i==0 { p.rect_filled(b,7.0,if i==0 {Color32::from_rgb(177,19,36)} else {HOVER}); }
         glyph(&p, if labels { b.left_center()+vec2(16.0,0.0) } else {b.center()},icon,19.0,TEXT);
         if labels { p.text(b.left_center()+vec2(31.0,0.0),Align2::LEFT_CENTER,title,font(12.0),TEXT); }
         if q.clicked() { out=Some(action); }
@@ -159,8 +159,8 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
         let b = Rect::from_min_size(pos2(left+i as f32*(cw+12.0),y),vec2(cw,ch));
         let q = button(ui,b,title);
         let b=if q.is_pointer_button_down_on(){b.shrink(3.)}else if q.hovered(){b.expand(2.)}else{b};
-        let accent = if i==0 {red} else {Color32::from_rgb(174,147,255)};
-        p.rect_filled(b,12.0,if q.hovered() {HOVER} else if i==0 {Color32::from_rgb(54,29,25)} else {Color32::from_rgb(36,29,60)});
+        let accent = if i==0 {red} else {Color32::from_rgb(255,85,98)};
+        p.rect_filled(b,12.0,if q.hovered() {HOVER} else if i==0 {Color32::from_rgb(33,10,14)} else {Color32::from_rgb(19,16,18)});
         p.rect_stroke(b,12.0,Stroke::new(1.0,if q.hovered() {accent} else {LINE}),StrokeKind::Inside);
         let clip = p.with_clip_rect(b.shrink(2.0));
         if ch>75.0 { art(&clip,st,b.center()-vec2(0.0,18.0),((ch-52.0)*0.24).min(cw*0.16),t*0.52,enter(i as f32),0.0); }
@@ -185,7 +185,7 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
             if q.clicked(){out=Some(MenuAct::Recent(f.clone()));}
         }
     }
-    p.rect_filled(Rect::from_min_max(pos2(r.left(),bottom),r.max),0.0,Color32::from_rgb(15,15,18));
+    p.rect_filled(Rect::from_min_max(pos2(r.left(),bottom),r.max),0.0,Color32::from_rgb(6,6,7));
     let apps: [(&str,&str,&[u8]);2] = [
         ("Roblox Studio","https://github.com/imnotnathan99-dev/IMO-Studio",include_bytes!("../assets/studio.webp")),
         ("IMO","https://discord.gg/RjJZKQFVKd",include_bytes!("../assets/imo.webp"))

@@ -86,7 +86,6 @@ pub struct Renderer {
     lit: glow::Program,
     flat: glow::Program,
     col: glow::Program,
-    grid: glow::Program,
     edge: glow::Program,
     blit: glow::Program,
     objs: HashMap<u64, Gpu>,
@@ -123,13 +122,20 @@ const SKY_F: &str = "in vec3 a,b; uniform vec3 top, low, sund, sunc; out vec4 o;
 float hash(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x), mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x), f.y); }
 float fbm(vec2 p){ float v=0., k=.5; for(int i=0;i<5;i++){ v+=k*noise(p); p=p*2.03+vec2(17.1,9.2); k*=.5; } return v; }
-void main(){ vec3 d=normalize(b-a); vec3 c=mix(low,top,pow(clamp(d.z,0.,1.),.38)); float s=max(dot(d,sund),0.);
-  vec2 q=d.xy/(max(d.z,0.)+.16)*1.7+vec2(3.7,1.3); float n=fbm(q);
-  float cl=smoothstep(.56,.81,n)*smoothstep(.0,.18,d.z);
-  vec3 cc=low*.55+sunc*(.55+.35*pow(s,8.))-vec3(.10)*smoothstep(.62,.85,n)*sunc.g;
-  c=mix(c,cc,cl*.85);
-  c+=sunc*(smoothstep(.99955,.99975,s)*6.*(1.-cl*.8)+pow(s,900.)*1.5*(1.-cl*.5)+pow(s,48.)*.32+pow(s,6.)*.09);
-  o=vec4(pow(min(c,vec3(1.)),vec3(1./2.2)),1.); }";
+void main(){
+  vec3 d=normalize(b-a);
+  float h=clamp(d.z,0.,1.);
+  float s=max(dot(d,sund),0.);
+  vec3 c=mix(low,top,pow(h,.48));
+  c+=vec3(.09,.08,.04)*exp(-h*11.);
+  vec2 q=d.xy/(h+.115)*1.16+vec2(3.7,1.3);
+  float n=fbm(q);
+  float cloud=smoothstep(.49,.71,n)*smoothstep(.025,.22,h);
+  vec3 shade=mix(vec3(.59,.72,.89),vec3(1.06,1.04,1.),smoothstep(.50,.68,n));
+  float edge=cloud*(1.-cloud)*4.;
+  c=mix(c,shade,cloud)+edge*vec3(.10,.12,.14)*(.45+.55*pow(s,5.));
+  c+=(vec3(1.,.91,.77)*pow(s,9.)*.16+sunc*(pow(s,90.)*.32+pow(s,920.)*.85+smoothstep(.99983,.99992,s)*4.))*(1.-.8*cloud);
+  o=vec4(pow(clamp(c,0.,1.),vec3(1./2.2)),1.); }";
 /// Half the width of the baseplate, and the size of one square.
 pub const PLATE: f32 = 1024.0;
 const PLATE_V: &str = "uniform mat4 vp; out vec3 wp; void main(){ vec2 q=vec2((gl_VertexID&1)==0?-1.:1.,(gl_VertexID&2)==0?-1.:1.); wp=vec3(q*SIZE,0.); gl_Position=vp*vec4(wp,1.); }";
@@ -151,14 +157,15 @@ const LIT_F: &str = "in vec3 wp, wn; in vec2 vuv; in float vmk; out vec4 o;
 uniform vec3 eye, right, up, fwd; uniform vec4 color; uniform vec3 mre; uniform int mode; uniform bool has_tex, checker, ortho; uniform sampler2D tex; uniform float alpha;
 uniform vec3 top, low;
 uniform bool floor_on;
-// What a surface mirrors: the sky with soft clouds and the glare around the sun above, the squares of the floor below.
+// What a surface mirrors: the sky with soft clouds and the glare around the sun above, sunlit sand below.
 vec3 env(vec3 p, vec3 d, float r, float s){
   float up=max(d.z,0.), g=(1.-r)*(1.-r); vec3 c=mix(low,top,pow(up,.55));
   vec2 q=d.xy/(up+.22); float n=sin(q.x*1.7+sin(q.y*1.3)*1.2)*sin(q.y*2.1+sin(q.x*.9+1.)*1.4);
   c=mix(c,ambu*1.1+sunc*.75,smoothstep(.05,.75,n)*smoothstep(.03,.3,up)*.6*g);
   vec3 f=ambd;
-  if(floor_on){ float t=max(p.z,0.)/max(-d.z,1e-3); vec2 h=(p.xy+d.xy*t)/2.; vec2 e=abs(fract(h*.5)-.5)*2.; float w=.03+r*1.5+t*.02;
-    vec2 k=clamp((abs(e-.0)-.5)/w,-1.,1.); f=(vec3(.3175)+.0825*k.x*k.y*max(0.,1.-r*1.6))*(ambu+sunc*max(sund.z,0.)*.8)*(1.-.55*exp(-t*1.4)); f=mix(low,f,exp(-t*.02)); }
+  if(floor_on){ float t=max(p.z,0.)/max(-d.z,1e-3); vec2 h=p.xy+d.xy*t;
+    float drift=sin(h.x*.29+h.y*.18+sin(h.y*.46))*sin(h.y*.21);
+    f=mix(vec3(.56,.32,.13),vec3(.88,.64,.34),.55+.22*drift*(1.-r))*(ambu+sunc*max(sund.z,0.)*.8)*(1.-.55*exp(-t*1.4)); f=mix(low,f,exp(-t*.02)); }
   c=mix(f,c,smoothstep(-.02-r*.6,.02+r*.6,d.z)); c=mix(c,amb(d),r*r);
   float a=max(dot(d,sund),0.); return c+sunc*(s*pow(a,mix(900.,4.,sqrt(r)))*mix(9.,.35,sqrt(r))+pow(a,10.)*.5*g*smoothstep(-.1,.1,d.z)); }
 void main(){
@@ -189,15 +196,9 @@ const FLAT_V: &str = "layout(location=0) in vec3 p; uniform mat4 mvp; uniform fl
 const FLAT_F: &str = "uniform vec4 color; out vec4 o; void main(){ o=vec4(color.rgb*color.a,color.a); }";
 const COL_V: &str = "layout(location=0) in vec3 p; layout(location=1) in vec4 c; uniform mat4 vp; uniform float bias, ps; out vec4 vc; void main(){ gl_Position=vp*vec4(p,1.); gl_Position.z-=bias*gl_Position.w; gl_PointSize=ps; vc=c; }";
 const COL_F: &str = "in vec4 vc; uniform bool pt; out vec4 o; void main(){ float a=vc.a; if(pt){ float d=length(gl_PointCoord-.5)*2.; a*=1.-smoothstep(.75,1.,d); if(a<.02) discard; } o=vec4(vc.rgb*a,a); }";
-const GRID_V: &str = "uniform mat4 ivp; out vec3 a,b; vec3 u(vec2 q,float z){ vec4 r=ivp*vec4(q,z,1.); return r.xyz/r.w; }
+const SKY_V: &str = "uniform mat4 ivp; out vec3 a,b; vec3 u(vec2 q,float z){ vec4 r=ivp*vec4(q,z,1.); return r.xyz/r.w; }
 void main(){ vec2 q=vec2(gl_VertexID==1?3.:-1., gl_VertexID==2?3.:-1.); a=u(q,-1.); b=u(q,1.); gl_Position=vec4(q,0.,1.); }";
-const GRID_F: &str = "in vec3 a,b; uniform mat4 vp; uniform float cell; uniform vec3 tgt; uniform float dist; uniform bool day; out vec4 o;
-float ln(vec2 p,float s,float w){ vec2 q=p/s; vec2 d=max(fwidth(q),vec2(1e-6)); vec2 g=abs(fract(q-.5)-.5)/d; vec2 k=1.-min(g/w,1.); k*=1.-smoothstep(.25,.7,d); return max(k.x,k.y); }
-void main(){ if(abs(b.z-a.z)<1e-6) discard; float t=-a.z/(b.z-a.z); if(t<0.||t>1.) discard; vec3 p=a+t*(b-a); vec4 c=vp*vec4(p,1.); gl_FragDepth=clamp(c.z/c.w*.5+.5-1e-7,0.,1.);
-  float f=1.-smoothstep(dist*2.,dist*9.,length(p.xy-tgt.xy)); float v=max(ln(p.xy,cell,1.1)*.13, ln(p.xy,cell*10.,1.3)*.30);
-  vec3 col=vec3(day?.06:.75); if(day) v*=.8; vec2 d=max(fwidth(p.xy),vec2(1e-6)); float ax=1.-min(abs(p.y)/d.y/1.4,1.), ay=1.-min(abs(p.x)/d.x/1.4,1.);
-  if(ax>0.){ col=mix(col,vec3(.93,.27,.32),ax); v=max(v,ax*.8); } if(ay>0.){ col=mix(col,vec3(.46,.78,.25),ay); v=max(v,ay*.8); }
-  v*=f; if(v<.004) discard; o=vec4(col*v,v); }";
+
 const FX_V: &str = "layout(location=0) in vec3 p; layout(location=1) in vec2 q; layout(location=2) in vec4 c; layout(location=3) in vec3 k; uniform mat4 vp; out vec2 uv; out vec4 vc; flat out vec3 vk; void main(){ gl_Position=vp*vec4(p,1.); uv=q; vc=c; vk=k; }";
 /// Every particle look is drawn from maths, so there are no pictures to load.
 const FX_F: &str = "in vec2 uv; in vec4 vc; flat in vec3 vk; out vec4 o;
@@ -254,8 +255,8 @@ impl Renderer {
             attr(gl, &[3, 2, 4, 3]);
             gl.bind_vertex_array(None);
             Ok(Renderer {
-                sky: prog(gl, GRID_V, SKY_F)?, plate: prog(gl, &PLATE_V.replace("SIZE", &format!("{PLATE:.1}")), &format!("{LIGHT}{PLATE_F}"))?, sun: None, sun_key: 0, sun_mat: Mat4::IDENTITY, sun_r: 1.0,
-                lit: prog(gl, LIT_V, &format!("{LIGHT}{LIT_F}"))?, flat: prog(gl, FLAT_V, FLAT_F)?, col: prog(gl, COL_V, COL_F)?, grid: prog(gl, GRID_V, GRID_F)?, edge: prog(gl, EDGE_V, EDGE_F)?,
+                sky: prog(gl, SKY_V, SKY_F)?, plate: prog(gl, &PLATE_V.replace("SIZE", &format!("{PLATE:.1}")), &format!("{LIGHT}{PLATE_F}"))?, sun: None, sun_key: 0, sun_mat: Mat4::IDENTITY, sun_r: 1.0,
+                lit: prog(gl, LIT_V, &format!("{LIGHT}{LIT_F}"))?, flat: prog(gl, FLAT_V, FLAT_F)?, col: prog(gl, COL_V, COL_F)?, edge: prog(gl, EDGE_V, EDGE_F)?,
                 objs: HashMap::new(), tex: HashMap::new(), dyn_vao, dyn_vbo, fx: prog(gl, FX_V, FX_F)?, fx_vao, fx_vbo, empty: gl.create_vertex_array()?, mask: None, ms: None, blit: prog(gl, EDGE_V, "in vec2 uv; uniform sampler2D tex; out vec4 o; void main(){ o=texture(tex,uv); }")?,
             })
         }
@@ -534,21 +535,6 @@ impl Renderer {
                     }
                 }
                 gl.front_face(glow::CCW);
-                gl.depth_mask(true);
-            }
-            if f.grid {
-                gl.use_program(Some(self.grid));
-                gl.uniform_matrix_4_f32_slice(u(self.grid, "vp").as_ref(), false, &mf);
-                gl.uniform_matrix_4_f32_slice(u(self.grid, "ivp").as_ref(), false, &m.inverse().to_cols_array());
-                let cell = 10f32.powf((f.cam.dist * 0.12).log10().floor());
-                gl.uniform_1_i32(u(self.grid, "day").as_ref(), (lit && crate::light::Sky::default().time > 5.5 && crate::light::Sky::default().time < 18.5) as i32);
-                gl.uniform_1_f32(u(self.grid, "cell").as_ref(), cell);
-                gl.uniform_1_f32(u(self.grid, "dist").as_ref(), f.cam.dist.max(1.0) * 1.5);
-                let t = f.cam.target;
-                gl.uniform_3_f32(u(self.grid, "tgt").as_ref(), t.x, t.y, t.z);
-                gl.depth_mask(false);
-                gl.bind_vertex_array(Some(self.empty));
-                gl.draw_arrays(glow::TRIANGLES, 0, 3);
                 gl.depth_mask(true);
             }
             gl.use_program(Some(self.flat));

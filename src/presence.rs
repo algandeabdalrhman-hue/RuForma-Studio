@@ -8,7 +8,7 @@ static RESULT: Mutex<Option<Status>>=Mutex::new(None);
 static NEXT: Mutex<Option<Instant>>=Mutex::new(None);
 static SESSION: OnceLock<String>=OnceLock::new();
 
-pub fn draw(ctx:&Context, view:Option<Rect>, hide_fps:bool) {
+pub fn draw(ctx:&Context, view:Option<Rect>) {
     let mut next=NEXT.lock().unwrap();
     if ctx.input(|i| i.focused) && next.is_none_or(|t|Instant::now()>=t) {
         *next=Some(Instant::now()+Duration::from_secs(120));
@@ -26,7 +26,7 @@ pub fn draw(ctx:&Context, view:Option<Rect>, hide_fps:bool) {
     ctx.request_repaint_after(Duration::from_secs(120));
     let state=RESULT.lock().unwrap().clone();
     let p=ctx.layer_painter(LayerId::new(Order::Middle, Id::new("active sessions")));
-    let corner=if let Some(r)=view {r.right_bottom()-vec2(10.,if hide_fps{8.}else{39.})}else{ctx.screen_rect().right_bottom()-vec2(10.,if ctx.screen_rect().width()<570.{78.}else{15.})};
+    let corner=if let Some(r)=view {r.right_bottom()-vec2(10.,8.)}else{ctx.screen_rect().right_bottom()-vec2(10.,if ctx.screen_rect().width()<570.{78.}else{15.})};
     let b=Rect::from_min_size(corner-vec2(106.,24.),vec2(106.,24.));
     p.rect_filled(b,6.,Color32::from_black_alpha(205));
     p.circle_filled(b.left_center()+vec2(11.,0.),3.5,if state.is_some(){crate::theme::GREEN}else{Color32::GRAY});

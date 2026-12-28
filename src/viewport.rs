@@ -468,14 +468,14 @@ impl View {
         let mut act = None;
         let body = |ui: &mut Ui| {
             ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-            let size = if flat { vec2(56.0, 50.0) } else { vec2(60.0, 50.0) };
-            if phone && ed.mode == Mode::Edit { for (m, g, t) in [(ops::SelMode::Vert, ph::DOT_OUTLINE, "Points"), (ops::SelMode::Edge, ph::LINE_SEGMENT, "Edges"), (ops::SelMode::Face, ph::CUBE_FOCUS, "Faces")] { if tool(ui, g, t, ed.smode == m, size, t).clicked() { ed.set_smode(m); } } ui.separator(); }
+            let size = if tall {Vec2::splat(40.0)} else if flat { vec2(56.0, 50.0) } else { vec2(60.0, 50.0) };
+            if phone && ed.mode == Mode::Edit { for (m, g, t) in [(ops::SelMode::Vert, ph::DOT_OUTLINE, "Points"), (ops::SelMode::Edge, ph::LINE_SEGMENT, "Edges"), (ops::SelMode::Face, ph::CUBE_FOCUS, "Faces")] { if tool(ui, g, if tall {""} else {t}, ed.smode == m, size, t).clicked() { ed.set_smode(m); } } ui.separator(); }
             for (a, g, t) in l {
                 if let A::Gap = a { ui.separator(); continue; }
                 let on = match a { A::B(b) => ed.brush == b, A::T(t) => ed.tool == t, _ => false };
                 // The short name is the first word or two of the tip.
                 let name = match a { A::T(Tool::Cursor) => "Cursor", A::T(Tool::Box) => "Box", A::T(Tool::LoopCut) => "Loop cut", _ => t.split([':', '(', '.']).next().unwrap().trim().trim_end_matches(" faces") };
-                if tool(ui, g, name, on, size, t).clicked() { match a { A::B(b) => ed.brush = b, A::T(t) => ed.tool = t, A::C(c) => act = Some(c), A::Gap => {} } }
+                if tool(ui, g, if tall {""} else {name}, on, size, t).clicked() { match a { A::B(b) => ed.brush = b, A::T(t) => ed.tool = t, A::C(c) => act = Some(c), A::Gap => {} } }
             }
         };
         let hide = scroll_area::ScrollBarVisibility::AlwaysHidden;

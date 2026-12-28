@@ -77,7 +77,7 @@ impl Panels {
             if lamp && matches!(self.tab, Tab::Mods | Tab::Mat) { self.tab = Tab::Object; }
             self.was = id;
         }
-        if !phone && self.split { ui.label(RichText::new("Properties").font(bold(14.0))); ui.add_space(4.0); }
+        if !phone && self.split { ui.horizontal(|ui| {glyph_title(ui,ph::SLIDERS_HORIZONTAL,"Properties");}); ui.separator(); ui.add_space(4.0); }
         if !phone && self.tab == Tab::Scene { self.tab = Tab::Object; }
         let mut t = if ed.mode == Mode::Sculpt { vec![(Tab::Sculpt, "Brush")] } else { if fx { vec![(Tab::Fx, "Effect"), (Tab::Object, "Object")] } else if ed.vfx { vec![(Tab::Fx, "Effects")] } else if lamp { vec![(Tab::Object, "Light")] } else { vec![(Tab::Object, "Object"), (Tab::Mods, "Modifiers")] } };
         if !fx && !ed.vfx && !lamp { t.push((Tab::Mat, "Material")); }
@@ -98,7 +98,7 @@ impl Panels {
 
     /// The list of everything in the scene.
     pub fn explorer(&mut self, ui: &mut Ui, ed: &mut Editor) {
-        ui.label(RichText::new("Explorer").font(bold(14.0)));
+        ui.horizontal(|ui| {glyph_title(ui,ph::FOLDER_OPEN,"Explorer");}); ui.separator();
         ui.add(TextEdit::singleline(&mut self.filter).hint_text("Search parts").desired_width(f32::INFINITY).margin(vec2(8.0, 4.0)));
         ui.add_space(4.0);
         ScrollArea::vertical().id_salt("explorer list").auto_shrink([false, false]).show(ui, |ui| self.outliner(ui, ed));
@@ -111,17 +111,15 @@ impl Panels {
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
             let c = r.center(); let p = ui.painter();
-            p.circle_filled(c, 9.0, Color32::from_rgb(52, 139, 235));
-            p.add(Shape::convex_polygon(vec![c+vec2(-7.0,-3.0),c+vec2(-2.0,-7.0),c+vec2(2.0,-3.0),c+vec2(-1.0,1.0),c+vec2(-4.0,5.0)],Color32::from_rgb(95,220,135),Stroke::NONE));
-            p.add(Shape::convex_polygon(vec![c+vec2(4.0,-2.0),c+vec2(8.0,0.0),c+vec2(4.0,7.0),c+vec2(1.0,3.0)],Color32::from_rgb(95,220,135),Stroke::NONE));
-            ui.label(RichText::new("Workspace").font(bold(12.0)));
+            glyph(p,c,ph::STACK,18.,RED);
+            ui.label(RichText::new("Scene").font(bold(12.0)));
         });
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(22.0, 20.0), Sense::hover());
-            let p = ui.painter(); let c = r.center(); let gold = Color32::from_rgb(245,185,65);
+            let p = ui.painter(); let c = r.center(); let gold = RED;
             p.rect_filled(Rect::from_min_size(c+vec2(-8.0,-7.0),vec2(7.0,5.0)),2.0,gold);
             p.rect_filled(Rect::from_min_size(c+vec2(-8.0,-4.0),vec2(17.0,12.0)),2.0,gold);
-            ui.label(RichText::new("Objects").color(DIM));
+            ui.label(RichText::new(format!("Objects ({})",ed.scene.objects.len())).color(DIM));
         });
         let rows: Vec<(usize, u64, String, bool, bool, Option<Prim>, bool, u8)> = ed.scene.objects.iter().enumerate().filter(|o| q.is_empty() || o.1.name.to_lowercase().contains(&q)).map(|(i, o)| (i, o.id, o.name.clone(), o.visible, o.locked, o.prim, !o.mods.is_empty(), if o.fx.is_some() { 1 } else if o.lamp.is_some() { 2 } else if o.bone.is_some() { 3 } else { 0 })).collect();
         if rows.is_empty() { ui.add_space(14.0); ui.vertical_centered(|ui| ui.label(RichText::new(if q.is_empty() { "The scene is empty. Use Add to place a shape." } else { "Nothing matches" }).color(DIM))); }
@@ -132,10 +130,10 @@ impl Panels {
             let act = ed.sel.last() == Some(&id);
             let hov = ui.rect_contains_pointer(r);
             if hov { ui.painter().rect_filled(r, 7.0, RAISED); }
-            if sel { hilite(ui.painter(), r, 1.0); }
+            if sel { hilite(ui.painter(), r, 1.0); ui.painter().vline(r.left()+1.,r.shrink(3.).y_range(),Stroke::new(2.,RED)); }
             let c = if !vis { fade(DIM, 0.6) } else if act { Color32::WHITE } else { TEXT };
             let g = if fx == 1 { ph::SPARKLE } else if fx == 2 { ph::LIGHTBULB } else if fx == 3 { ph::BONE } else { prim.map(prim_icon).unwrap_or(ph::POLYGON) };
-            glyph(ui.painter(), r.left_center() + vec2(16.0, 0.0), g, 16.0, fade(match fx { 1 => Color32::from_rgb(210,125,255), 2 => Color32::from_rgb(255,205,80), 3 => Color32::from_rgb(110,225,170), _ if prim.is_some() => Color32::from_rgb(80,175,255), _ => Color32::from_rgb(180,145,255) }, if vis { 1.0 } else { 0.5 }));
+            glyph(ui.painter(), r.left_center() + vec2(16.0, 0.0), g, 16.0, fade(if sel {TEXT} else {RED}, if vis { 1.0 } else { 0.5 }));
             if self.rename.as_ref().is_some_and(|x| x.0 == id) {
                 let t = &mut self.rename.as_mut().unwrap().1;
                 let e = ui.put(Rect::from_min_max(r.min + vec2(30.0, 2.0), r.max - vec2(60.0, 2.0)), TextEdit::singleline(t).margin(vec2(5.0, 2.0)));
@@ -460,4 +458,10 @@ fn pick(ui: &mut Ui, g: &str, name: &str) -> Response {
     ui.painter().text(r.left_center() + vec2(35.0 + h * 3.0, 0.0), Align2::LEFT_CENTER, name, font(13.5), mix(TEXT, Color32::WHITE, h));
     s.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
     s
+}
+
+fn glyph_title(ui:&mut Ui, icon:&str, label:&str) {
+    let (r,_)=ui.allocate_exact_size(Vec2::splat(22.),Sense::hover());
+    glyph(ui.painter(),r.center(),icon,18.,RED);
+    ui.label(RichText::new(label).font(bold(14.)).color(TEXT));
 }
