@@ -1,10 +1,10 @@
 //! Look and feel: black surfaces, thin lines, plain white icons. Colour is kept for the model.
 use egui::*;
-pub const BG: Color32 = Color32::from_rgb(0, 0, 0);
-pub const PANEL: Color32 = Color32::from_rgb(9, 9, 10);
-pub const RAISED: Color32 = Color32::from_rgb(20, 20, 22);
+pub const BG: Color32 = Color32::from_rgb(9, 11, 15);
+pub const PANEL: Color32 = Color32::from_rgb(16, 19, 25);
+pub const RAISED: Color32 = Color32::from_rgb(28, 32, 41);
 pub const HOVER: Color32 = Color32::from_rgb(52, 23, 27);
-pub const LINE: Color32 = Color32::from_rgb(50, 45, 47);
+pub const LINE: Color32 = Color32::from_rgb(53, 57, 68);
 pub const TEXT: Color32 = Color32::from_rgb(236, 236, 238);
 pub const DIM: Color32 = Color32::from_rgb(180, 175, 178);
 pub const HOT: Color32 = Color32::from_rgb(255, 57, 73);

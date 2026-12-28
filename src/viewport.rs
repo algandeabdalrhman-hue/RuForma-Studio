@@ -19,6 +19,8 @@ pub struct View {
     pad: Option<(Pos2, f32)>,
     thumb: Option<u64>,
     lift: f32,
+    lift_id:Option<u64>,
+    lift_buttons:Option<(Pos2,Pos2,f32)>,
     vel: V3,
     pub orbit_mode: bool,
     pub speed_step: i32,
@@ -34,8 +36,19 @@ pub struct View {
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Drag { #[default] None, Orbit, Pan, Look, Box, Line, Measure, Sculpt }
 
+fn forma_input(v:V2)->V2 {
+    let len=v.length().min(1.);
+    v.normalize_or_zero()*((len-0.1)/0.9).clamp(0.,1.).powf(1.35)
+}
+#[test]
+fn studio_joystick_response(){
+    assert_eq!(forma_input(V2::splat(0.06)),V2::ZERO);
+    assert!(forma_input(V2::X*0.5).length()<0.45);
+    assert!((forma_input(V2::ONE).length()-1.).abs()<0.001);
+}
 impl View {
     pub fn stop_pad(&mut self) {
+        self.lift=0.; self.lift_id=None;
         self.thumb = None;
         self.stick = V2::ZERO;
         self.vel = V3::ZERO; self.spin = V2::ZERO;
@@ -44,16 +57,28 @@ impl View {
     // Keep the movement thumb out of egui's primary pointer and pinch recognizer.
     #[cfg(any(target_os="android",target_os="ios"))]
     pub fn pad_event(&mut self, id: u64, phase: TouchPhase, p: Pos2) -> bool {
+        if self.no_stick {return false;}
+        if phase==TouchPhase::Start && self.lift_id.is_none() {
+            if let Some((up,down,r))=self.lift_buttons {
+                if p.distance(up)<=r || p.distance(down)<=r {
+                    self.lift_id=Some(id);self.lift=if p.distance(up)<=r {1.} else {-1.};
+                }
+            }
+        }
+        if self.lift_id==Some(id) {
+            if matches!(phase,TouchPhase::End|TouchPhase::Cancel){self.lift=0.;self.lift_id=None;}
+            return true;
+        }
         let Some((center, radius)) = self.pad else { return false; };
         if phase == TouchPhase::Start && self.thumb.is_none() && p.distance(center) <= radius + 6.0 {
             self.thumb = Some(id);
         }
         if self.thumb != Some(id) { return false; }
         if matches!(phase, TouchPhase::End | TouchPhase::Cancel) {
-            self.stop_pad();
+            self.thumb=None;self.stick=V2::ZERO;
         } else {
             let delta = p - center;
-            let strength = ((delta.length() - 4.0) / (radius * 0.68)).clamp(0.0, 1.0);
+            let strength = (delta.length() / (radius - 25.0_f32.min(radius*0.46))).min(1.);
             self.stick = V2::new(delta.x,delta.y).normalize_or_zero() * strength;
         }
         true
@@ -192,7 +217,9 @@ impl View {
         }
 
         // Keyboard and joystick flight
-        let mut want = V3::new(self.stick.x, -self.stick.y, self.lift);
+        let drive=ed.ride.is_some();
+        let stick=if drive {self.stick} else {forma_input(self.stick)};
+        let mut want = V3::new(stick.x, -stick.y, self.lift);
         let held = ui.input(|i| i.pointer.secondary_down()) && self.drag == Drag::Look;
         if keys { ui.input(|i| {
             let k = |k: Key| i.key_down(k) as i32 as f32;
@@ -208,9 +235,9 @@ impl View {
             ui.ctx().request_repaint();
             want = V3::ZERO;
         }
-        self.vel = self.vel.lerp(want.clamp_length_max(1.5), 1.0 - (-dt * if self.touch { 8.0 } else { 8.0 }).exp());
-        if self.vel.length() > 0.004 { if self.thumb.is_some() && !ed.cam.ortho {
-            ed.cam.fly_touch(self.vel * speed, dt);
+        self.vel = self.vel.lerp(want.clamp_length_max(1.5), if self.touch {(dt*7.).min(1.)} else {1.-(-dt*8.).exp()});
+        if self.vel.length() > 0.004 { if (self.touch || self.thumb.is_some() || self.lift_id.is_some()) && !ed.cam.ortho {
+            ed.cam.fly_touch(self.vel * speed * if self.stick.length()>0.96 {1.9} else {1.0}, dt);
         } else { ed.cam.fly(self.vel, dt); } ui.ctx().request_repaint(); } else { self.vel = V3::ZERO; }
 
         // The view widens with speed and draws back in on stopping.
@@ -418,20 +445,37 @@ impl View {
         let area = |n: &str, p: Pos2, a: Align2| Area::new(Id::new(n)).order(Order::Middle).pivot(a).fixed_pos(p).constrain_to(r);
         // Joystick
         if !self.no_stick { area("stick", r.left_bottom() + vec2(18.0, -18.0), Align2::LEFT_BOTTOM).show(&ctx, |ui| ui.horizontal(|ui| {
-            let rad: f32 = if r.height() < 260.0 { 40.0 } else { 56.0 };
+            let rad: f32 = if r.height()<230. || r.width()<330. {40.} else if r.height()<450. {54.} else {64.};
             let (q, s) = ui.allocate_exact_size(vec2(rad * 2.0 + 4.0, rad * 2.0 + 4.0), Sense::click_and_drag());
             let c = q.center();
             self.pad = Some((c, rad));
             let held = self.thumb.is_some() || s.is_pointer_button_down_on() || s.dragged();
-            if self.thumb.is_none() && held { if let Some(p) = s.interact_pointer_pos() { let d = (p - c) / (rad - 14.0); let d = if d.length() > 1.0 { d.normalized() } else { d }; self.stick = V2::new(d.x, d.y); } } else if self.thumb.is_none() { self.stick *= (-dt * 18.0).exp(); if self.stick.length() < 0.01 { self.stick = V2::ZERO; } }
+            if self.thumb.is_none() && held { if let Some(p) = s.interact_pointer_pos() { let d = (p - c) / (rad - 25.0_f32.min(rad*0.46)); let d = if d.length() > 1.0 { d.normalized() } else { d }; self.stick = V2::new(d.x, d.y); } } else if self.thumb.is_none() { self.stick *= (-dt * 18.0).exp(); if self.stick.length() < 0.01 { self.stick = V2::ZERO; } }
             if self.stick != V2::ZERO { ctx.request_repaint(); }
             let p = ui.painter();
-            p.circle_stroke(c, rad, Stroke::new(2.0, Color32::from_white_alpha(210)));
-            p.circle_stroke(c + vec2(self.stick.x, self.stick.y) * (rad * 0.57), rad * 0.30, Stroke::new(2.0, Color32::from_white_alpha(if held { 255 } else { 160 })));
+            p.circle_filled(c,rad,Color32::from_rgba_unmultiplied(16,23,34,32));
+            p.circle_stroke(c,rad,Stroke::new(1.5,Color32::from_white_alpha(if self.stick.length()>0.96 {204} else {85})));
+            let knob=25.0_f32.min(rad*0.46);
+            let pos=c+vec2(self.stick.x,self.stick.y)*(rad-knob);
+            p.circle_filled(pos,knob,Color32::from_white_alpha(if held {168} else {133}));
+            p.circle_stroke(pos,knob,Stroke::new(1.,Color32::from_white_alpha(153)));
             s.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Move joystick"));
             if !held { s.on_hover_text("Drag to move around\nArrow keys work too"); }
-            self.lift = 0.0;
         })); }
+        self.lift_buttons=None;
+        if !self.no_stick && self.touch && ed.ride.is_none() && r.width()>246. && r.height()>174. {
+            let radius=if r.height()<255. {20.} else if r.height()<450. {27.} else {31.};
+            let down=r.right_bottom()-vec2(radius+16.,radius+32.);
+            let up=down-vec2(0.,radius*2.+10.);
+            self.lift_buttons=Some((up,down,radius));
+            let painter=ui.painter();
+            for (pos,dir) in [(up,1.),(down,-1.)] {
+                painter.circle_filled(pos,radius,if self.lift==dir {Color32::from_white_alpha(96)}else{Color32::from_rgba_unmultiplied(16,23,34,39)});
+                painter.circle_stroke(pos,radius,Stroke::new(1.5,Color32::from_white_alpha(96)));
+                let tip=pos-vec2(0.,dir*6.);
+                for side in [-1.,1.] {painter.line_segment([tip,pos+vec2(side*9.,dir*4.)],Stroke::new(2.5,Color32::WHITE));}
+            }
+        } else {self.lift=0.;self.lift_id=None;}
         // Driving
         if ed.ride.is_some() || ed.scene.car.is_some() && ed.mode == Mode::Object && !self.no_stick {
             let at = if ed.ride.is_some() { (r.center_top() + vec2(0.0, 14.0), Align2::CENTER_TOP) } else { (r.left_bottom() + vec2(if r.height() < 260.0 { 156.0 } else { 188.0 }, -22.0), Align2::LEFT_BOTTOM) };

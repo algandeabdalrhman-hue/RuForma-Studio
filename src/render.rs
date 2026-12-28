@@ -118,6 +118,14 @@ float shade(vec3 p, vec3 n){ if(!sh) return 1.; vec3 c=(smat*vec4(p+n*soff,1.)).
 vec3 lamps(vec3 p, vec3 n){ vec3 c=vec3(0.); for(int i=0;i<nl;i++){ vec3 d=lp[i].xyz-p; float q=dot(d,d)/(lp[i].w*lp[i].w); if(q>=1.) continue; d=normalize(d); float k=(1.-q)*(1.-q)*max(dot(n,d),0.); if(lc[i].w>-1.5) k*=smoothstep(lc[i].w,mix(lc[i].w,1.,.25),dot(-d,ld[i])); c+=lc[i].rgb*k; } return c; }
 vec3 amb(vec3 n){ return mix(ambd,ambu,n.z*.5+.5); }
 ";
+const FORMA_FILM:&str="vec3 formaFilm(vec3 c){
+ c=clamp(c,vec3(0.),vec3(8.))*1.42;
+ vec3 l=vec3(.2126,.7152,.0722);
+ c*=mix(vec3(.975,1.001,1.035),vec3(1.09,1.02,.90),smoothstep(.1,1.2,dot(c,l)));
+ c=clamp(c*(2.51*c+.03)/(c*(2.43*c+.59)+.14),0.,1.);
+ c=mix(vec3(dot(c,l)),c,1.065);
+ return pow(clamp((c-.5)*1.035+.5,0.,1.),vec3(1./2.2));
+}";
 const SKY_F: &str = "in vec3 a,b; out vec4 o; uniform float time; uniform bool plain;
 
 #define MOBILE 1
@@ -293,8 +301,9 @@ void main(){
  if(plain){o=vec4(vec3(.72),1.);return;}
  vec3 d=normalize(b-a);
  vec3 c=sky(vec3(d.x,d.z,-d.y));
- c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);
- o=vec4(pow(clamp(c,0.,1.),vec3(1./2.2)),1.);
+ float facing=max(0.,dot(vec3(d.x,d.z,-d.y),sunDirection()));
+ c+=vec3(1.,.77,.48)*pow(facing,42.)*.07;
+ o=vec4(formaFilm(c),1.);
 }";
 /// Half the width of the baseplate, and the size of one square.
 pub const PLATE: f32 = 1024.0;
@@ -621,7 +630,7 @@ void main(){
  vec3 v=eye-wp;
  vec3 a=concrete(p,vec3(0.,1.,0.),vec3(.285,.31,.355),length(v),true);
  vec3 c=lighting(p,vec3(0.,1.,0.),normalize(vec3(v.x,v.z,-v.y)),a,-1);
- o=vec4(film(c+a*lamps(wp,vec3(0.,0.,1.))),1.);
+ o=vec4(formaFilm(c+a*lamps(wp,vec3(0.,0.,1.))),1.);
 }";
 const LIT_V: &str = "layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 uv; layout(location=3) in float mk;
 uniform mat4 vp, model; uniform mat3 nm; out vec3 wp, wn; out vec2 vuv; out float vmk;
@@ -737,7 +746,7 @@ impl Renderer {
             attr(gl, &[3, 2, 4, 3]);
             gl.bind_vertex_array(None);
             Ok(Renderer {
-                sky: prog(gl, SKY_V, SKY_F)?, plate: prog(gl, &PLATE_V.replace("SIZE", &format!("{PLATE:.1}")), &format!("{LIGHT}{PLATE_F}"))?, sun: None, sun_key: 0, sun_mat: Mat4::IDENTITY, sun_r: 1.0,
+                sky: prog(gl, SKY_V, &format!("{FORMA_FILM}{SKY_F}"))?, plate: prog(gl, &PLATE_V.replace("SIZE", &format!("{PLATE:.1}")), &format!("{LIGHT}{FORMA_FILM}{PLATE_F}"))?, sun: None, sun_key: 0, sun_mat: Mat4::IDENTITY, sun_r: 1.0,
                 lit: prog(gl, LIT_V, &format!("{LIGHT}{LIT_F}"))?, flat: prog(gl, FLAT_V, FLAT_F)?, col: prog(gl, COL_V, COL_F)?, edge: prog(gl, EDGE_V, EDGE_F)?,
                 objs: HashMap::new(), tex: HashMap::new(), dyn_vao, dyn_vbo, fx: prog(gl, FX_V, FX_F)?, fx_vao, fx_vbo, empty: gl.create_vertex_array()?, mask: None, ms: None, blit: prog(gl, EDGE_V, "in vec2 uv; uniform sampler2D tex; out vec4 o; void main(){ o=texture(tex,uv); }")?,
             })
