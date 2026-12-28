@@ -2,9 +2,13 @@
 import json, secrets, urllib.request
 host = "https://ruforma-mcp.imo-ruforma.workers.dev"
 def request(path, body=None, headers=None):
-    req = urllib.request.Request(host + path, data=body, headers=headers or {})
-    with urllib.request.urlopen(req,timeout=15) as response:
-        return json.load(response)
+    req = urllib.request.Request(host + path, data=body, headers={"User-Agent":"RuFormaStudio/1.0.15", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req,timeout=15) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        print(exc.status, exc.headers.get("Server"),exc.read(300))
+        raise
 assert request("/health")["service"] == "RuForma MCP"
 assert request("/presence", b"", {"X-Session":secrets.token_hex(16)})["active"] >= 1
 room="/mcp/"+secrets.token_hex(20)
