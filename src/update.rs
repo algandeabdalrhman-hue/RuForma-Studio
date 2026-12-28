@@ -21,9 +21,25 @@ fn ask() -> Result<State, String> {
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let tag = v["tag_name"].as_str().ok_or("GitHub sent no version")?;
     if numbers(tag) <= numbers(env!("CARGO_PKG_VERSION")) { return Ok(State::Latest); }
-    let apk = if cfg!(target_os = "android") { v["assets"].as_array().and_then(|l| l.iter().find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(".apk")))).and_then(|a| a["browser_download_url"].as_str()) } else { None };
+    let apk = if cfg!(target_os = "android") { v["assets"].as_array().and_then(|l| l.iter().find(|a| a["name"].as_str().is_some_and(|n| n == "RuForma-Studio.apk"))).and_then(|a| a["browser_download_url"].as_str()) } else { None };
     let url = if cfg!(target_os = "android") { apk.ok_or("The Android APK is not published yet")? } else { v["html_url"].as_str().ok_or("The release has no download")? };
     Ok(State::New(tag.to_string(), url.to_string()))
+}
+
+#[cfg(target_os="android")]
+pub(crate) fn startup(ctx:&Context) {
+    static ONCE:std::sync::Once=std::sync::Once::new();
+    ONCE.call_once(||{
+        let ctx=ctx.clone();
+        std::thread::spawn(move||{
+            if let Ok(found @ State::New(..))=ask(){
+                let mut s=STATE.lock().unwrap();
+                if matches!(*s,State::Closed){*s=found;}
+                drop(s);
+                ctx.request_repaint();
+            }
+        });
+    });
 }
 
 pub(crate) fn check(ctx: &Context) {

@@ -18,6 +18,10 @@ jobs:
       - run: rustup update stable --no-self-update && rustup target add aarch64-linux-android armv7-linux-androideabi
       - uses: actions/cache@v4
         with: { path: "~/.cargo/registry\ntarget/*/release", key: "${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}" }
+      - name: Verify public service endpoints
+        continue-on-error: true
+        run: |
+          python3 mcp/check_service.py
       - name: Build
         run: |
           sdkmanager=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
@@ -27,40 +31,24 @@ jobs:
       - name: Sign and verify APK
         id: signing
         env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS || secrets.KEYSTORE_PASSWORD }}
-          KEY_PASS: ${{ secrets.KEY_PASS }}
+          KEYSTORE_B64: ${{ secrets.RUFORMA_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.RUFORMA_KEYSTORE_PASS }}
         run: |
           BUILD_TOOLS=$ANDROID_HOME/build-tools/35.0.0
           key="$RUNNER_TEMP/ruforma.keystore"
           trap 'rm -f "$key"' EXIT
           umask 077
           mkdir -p target/out
-          sign_release() {
-            [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] || return 1
-            printf '%s' "$KEYSTORE_B64" | base64 -di > "$key" || return 1
-            export KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
-            "$BUILD_TOOLS/apksigner" sign --ks "$key" --ks-pass env:KEYSTORE_PASS --key-pass env:KEY_PASS --out target/real.apk target/apk/aligned.apk
-          }
-          if sign_release; then
-            name=RuForma-Studio.apk
-          else
-            echo "::warning::Release signing unavailable. Building separate test app."
-            name=RuForma-Studio-1.0.14-Test.apk
-            unset KEYSTORE_B64 KEYSTORE_PASS KEY_PASS
-            out=$PWD/target/apk
-            sed 's/android:label="RuForma Studio"/android:label="RuForma Studio Test 14"/' android/AndroidManifest.xml > "$out/AndroidManifest.xml"
-            "$BUILD_TOOLS/aapt2" link -I "$ANDROID_HOME/platforms/android-35/android.jar" --manifest "$out/AndroidManifest.xml" --rename-manifest-package app.real.studio.preview.v14 -o "$out/test.apk" "$out/res.zip"
-            (cd "$out/stage" && zip -qr "$out/test.apk" classes.dex lib)
-            "$BUILD_TOOLS/zipalign" -f -p 4 "$out/test.apk" "$out/test-aligned.apk"
-            rm -f "$key"
-            keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias preview -dname "CN=RuForma Studio Test 14" -keyalg RSA -keysize 2048 -validity 3650
-            "$BUILD_TOOLS/apksigner" sign --ks "$key" --ks-pass pass:android --out target/real.apk "$out/test-aligned.apk"
-            "$BUILD_TOOLS/aapt" dump badging target/real.apk > "$out/badging.txt"
-            grep -F "package: name='app.real.studio.preview.v14'" "$out/badging.txt"
-            grep -F "launchable-activity: name='app.real.studio.MainActivity'" "$out/badging.txt"
-          fi
-          "$BUILD_TOOLS/apksigner" verify --verbose target/real.apk
+          test -n "$KEYSTORE_B64" && test -n "$KEYSTORE_PASS" || exit 1
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$key"
+          unset KEYSTORE_B64
+          name=RuForma-Studio.apk
+          "$BUILD_TOOLS/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias ruforma --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --out target/real.apk target/apk/aligned.apk
+          unset KEYSTORE_PASS
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs target/real.apk
+          "$BUILD_TOOLS/aapt" dump badging target/real.apk > target/apk/badging.txt
+          grep -F "package: name='app.real.studio'" target/apk/badging.txt
+          grep -F "launchable-activity: name='app.real.studio.MainActivity'" target/apk/badging.txt
           for abi in arm64-v8a armeabi-v7a; do
             unzip -t target/real.apk "lib/$abi/libreal.so"
           done

@@ -134,8 +134,15 @@ void main(){ vec3 d=normalize(b-a); vec3 c=mix(low,top,pow(clamp(d.z,0.,1.),.38)
 pub const PLATE: f32 = 1024.0;
 const PLATE_V: &str = "uniform mat4 vp; out vec3 wp; void main(){ vec2 q=vec2((gl_VertexID&1)==0?-1.:1.,(gl_VertexID&2)==0?-1.:1.); wp=vec3(q*SIZE,0.); gl_Position=vp*vec4(wp,1.); }";
 const PLATE_F: &str = "in vec3 wp; uniform vec3 eye, low; uniform float fog; out vec4 o;
-void main(){ vec2 p=wp.xy/2.; vec2 w=max(fwidth(p),vec2(1e-4)); vec2 i=2.*(abs(fract((p-.5*w)*.5)-.5)-abs(fract((p+.5*w)*.5)-.5))/w; float k=.5-.5*i.x*i.y;
-  vec3 n=vec3(0.,0.,1.); vec2 line=abs(fract(p-.5)-.5)/w; float seam=1.-smoothstep(.55,1.35,min(line.x,line.y)); float footprint=max(w.x,w.y); seam*=1.-smoothstep(.08,.45,footprint); k=mix(k,.5,smoothstep(.15,.85,footprint)); vec3 albedo=mix(vec3(.22,.235,.26),vec3(.275,.29,.315),k)*(1.-seam*.18); vec3 c=albedo*(amb(n)+sunc*max(sund.z,0.)*shade(wp,n)+lamps(wp,n));
+void main(){
+  vec3 n=vec3(0.,0.,1.);
+  vec2 q=wp.xy;
+  float footprint=max(length(dFdx(q)),length(dFdy(q)));
+  float drift=sin(q.x*.29+q.y*.18+sin(q.y*.46))*sin(q.y*.21);
+  float ripple=sin(q.y*15.+q.x*3.+1.8*sin(q.x*1.7)+drift*3.)*(1.-smoothstep(.018,.17,footprint));
+  float grain=fract(sin(dot(floor(q*62.),vec2(12.9898,78.233)))*43758.5453)-.5;
+  vec3 albedo=mix(vec3(.56,.32,.13),vec3(.88,.64,.34),.55+.22*drift+.065*ripple+.12*grain*(1.-smoothstep(.005,.03,footprint)));
+  vec3 c=albedo*(amb(n)+sunc*max(sund.z,0.)*shade(wp,n)+lamps(wp,n));
   float d=length(wp-eye)/fog; c=mix(c,low,1.-exp(-d*d)); o=vec4(film(c),1.); }";
 const LIT_V: &str = "layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 uv; layout(location=3) in float mk;
 uniform mat4 vp, model; uniform mat3 nm; out vec3 wp, wn; out vec2 vuv; out float vmk;
@@ -442,9 +449,9 @@ impl Renderer {
                     }
                 }
             }
-            let day = f.sky.day();
+            let day = crate::light::Sky::default().day();
             let lit = f.shading != Shading::Wire;
-            let sh = lit && f.sky.shadows && !f.xray && self.shadows(gl, f, day.dir);
+            let sh = lit && crate::light::Sky::default().shadows && !f.xray && self.shadows(gl, f, day.dir);
             self.target(gl, w, h);
             gl.bind_framebuffer(glow::FRAMEBUFFER, self.ms.as_ref().map(|m| m.fb));
             gl.disable(glow::SCISSOR_TEST);
@@ -471,7 +478,7 @@ impl Renderer {
                 gl.enable(glow::DEPTH_TEST);
                 gl.depth_mask(true);
                 // From underneath, the plate would only be in the way.
-                if f.sky.base && if f.cam.ortho { f.cam.forward().z < 0.0 } else { f.cam.eye().z > 0.0 } {
+                if crate::light::Sky::default().base && if f.cam.ortho { f.cam.forward().z < 0.0 } else { f.cam.eye().z > 0.0 } {
                     let p = self.plate;
                     gl.use_program(Some(p));
                     self.lights(gl, p, f, &day, sh);
@@ -492,7 +499,7 @@ impl Renderer {
                 for (n, v) in [("eye", e), ("right", r), ("up", up), ("fwd", fw)] { gl.uniform_3_f32(u(p, n).as_ref(), v.x, v.y, v.z); }
                 gl.uniform_1_i32(u(p, "mode").as_ref(), (f.shading == Shading::Material) as i32);
                 gl.uniform_1_i32(u(p, "checker").as_ref(), f.checker as i32);
-                gl.uniform_1_i32(u(p, "floor_on").as_ref(), f.sky.base as i32);
+                gl.uniform_1_i32(u(p, "floor_on").as_ref(), crate::light::Sky::default().base as i32);
                 gl.uniform_1_i32(u(p, "ortho").as_ref(), f.cam.ortho as i32);
                 gl.uniform_1_i32(u(p, "tex").as_ref(), 0);
                 self.lights(gl, p, f, &day, sh);
@@ -534,7 +541,7 @@ impl Renderer {
                 gl.uniform_matrix_4_f32_slice(u(self.grid, "vp").as_ref(), false, &mf);
                 gl.uniform_matrix_4_f32_slice(u(self.grid, "ivp").as_ref(), false, &m.inverse().to_cols_array());
                 let cell = 10f32.powf((f.cam.dist * 0.12).log10().floor());
-                gl.uniform_1_i32(u(self.grid, "day").as_ref(), (lit && f.sky.time > 5.5 && f.sky.time < 18.5) as i32);
+                gl.uniform_1_i32(u(self.grid, "day").as_ref(), (lit && crate::light::Sky::default().time > 5.5 && crate::light::Sky::default().time < 18.5) as i32);
                 gl.uniform_1_f32(u(self.grid, "cell").as_ref(), cell);
                 gl.uniform_1_f32(u(self.grid, "dist").as_ref(), f.cam.dist.max(1.0) * 1.5);
                 let t = f.cam.target;

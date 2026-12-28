@@ -6,7 +6,7 @@ pub struct Ask { pub id: String, pub tool: String, pub args: serde_json::Value, 
     pub from: String, pub at: Instant, /// A file that came with it.
     pub blob: Vec<u8> }
 /// Where RuForma Studio connects unless the user runs a Worker of their own.
-pub const HOST: &str = "real-mcp.dev";
+pub const HOST: &str = "ruforma-mcp.imo-ruforma.workers.dev";
 /// The everyday name of an AI, from the name its connector gives. It is only a claim, so the private link is what keeps others out.
 pub fn who(s: &str) -> String {
     let l = s.to_lowercase();

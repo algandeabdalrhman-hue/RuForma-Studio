@@ -1,5 +1,5 @@
 #![allow(clippy::too_many_arguments, float_literal_f32_fallback)]
-mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
+mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
 mod ribbon; mod update; mod about; mod sfx; mod skin; mod drive; mod motor; mod rig; mod clips; mod tex; mod forge; mod craft; mod media; mod video; #[rustfmt::skip] mod aac_tables; mod sculpt; #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] mod soft; mod sound; mod theme; mod timeline; mod vfx; mod viewport;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile;
@@ -23,11 +23,12 @@ struct Song { file: String, title: String, artist: String }
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
-struct Settings { songs: Vec<Song>, recent: Vec<String>, hide_fps: bool, mute: bool, no_music: bool, link_host: String, link_key: String, link_on: bool, /** AIs the user approved for this link. */ link_ok: Vec<String>, /** Stop when the app leaves the screen. */ link_rest: bool }
+struct Settings { intro_seen: bool, songs: Vec<Song>, recent: Vec<String>, hide_fps: bool, mute: bool, no_music: bool, link_host: String, link_key: String, link_on: bool, /** AIs the user approved for this link. */ link_ok: Vec<String>, /** Stop when the app leaves the screen. */ link_rest: bool }
 impl Settings {
     fn file() -> Option<PathBuf> { files::settings() }
     fn load() -> Self {
         let mut s: Self = Self::file().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if s.link_host.contains("real-mcp.dev") { s.link_host.clear(); s.link_key.clear(); s.link_ok.clear(); s.link_on=false; }
         if s.link_host.trim().is_empty() { s.link_host = link::HOST.into(); }
         // A phone keeps projects in one folder, and that folder can move when the app updates.
         #[cfg(any(target_os = "android", target_os = "ios"))] { s.recent = files::projects(); }
@@ -162,7 +163,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fps: Default::default(), fx: Some(Fx::Boot), add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fps: Default::default(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -266,7 +267,7 @@ impl App {
             let mut on = !self.set.no_music;
             if ui.checkbox(&mut on, "Play music on the main menu").changed() { self.set.no_music = !on; self.set.save(); }
             ui.add_space(6.0);
-            if self.set.songs.is_empty() { ui.add(Label::new(RichText::new("Playing RuForma Studio's own theme. Add songs or videos from this device to hear those instead.").color(DIM)).wrap()); }
+            if self.set.songs.is_empty() { ui.add(Label::new(RichText::new("Playing Phoenix by Netrum & Halvorsen. Add songs or videos from this device to hear those instead.").color(DIM)).wrap()); }
             let (mut del, mut edit) = (None, false);
             let playing = self.sound.playing().1.filter(|_| on && self.stage == Stage::Menu);
             ScrollArea::vertical().max_height((ctx.screen_rect().height() - 330.0).max(120.0)).show(ui, |ui| for (i, s) in self.set.songs.iter_mut().enumerate() {
@@ -379,7 +380,7 @@ impl App {
             C::Sound => { self.set.mute ^= true; self.set.save(); let s = if self.set.mute { "Sounds off" } else { "Sounds on" }; self.ed.say(s); }
             C::Music => self.music_open = true,
             C::Link => self.link_open = !self.link_open,
-            C::Lighting => self.sun_open = !self.sun_open,
+            C::Lighting | C::Base | C::Shadows => {},
             C::Record => { self.sheet = None; self.media.film_open ^= true; },
             C::Sfx => { self.sheet = None; self.media.sounds_open ^= true; },
             C::AddRef => files::pick(Pick::Reference),
@@ -486,7 +487,7 @@ impl App {
             let r = egui::Area::new(egui::Id::new("add_at")).order(egui::Order::Foreground).fixed_pos(p).constrain(true).show(ctx, |ui| egui::Frame::popup(ui.style()).show(ui, |ui| self.menu_items(ui, "Add", &mut act)));
             if act.is_some() || r.response.clicked_elsewhere() || ctx.input(|i| i.key_pressed(Key::Escape)) { self.add_at = None; }
         }
-        self.sun_window(ctx);
+
         self.media.windows(ctx, &mut self.ed, self.view_rect, phone);
         self.sheets(ctx, now, &mut act);
         if let Some(c) = act {
@@ -1006,6 +1007,7 @@ impl App {
         let now = ctx.input(|i| i.time);
         if self.t0 < 0.0 { self.t0 = now; }
         self.welcome();
+        self.sound.music(!self.set.mute && !self.set.no_music && self.stage!=Stage::Editor && ctx.input(|i|i.focused));
         self.fps.tick(now);
         // A live counter needs live frames; let the machine rest when the window is in the background.
         if self.stage == Stage::Editor && !self.set.hide_fps && ctx.input(|i| i.focused) { ctx.request_repaint(); }
@@ -1031,11 +1033,12 @@ impl App {
         match self.stage {
             Stage::Loading => {
                 let ready = self.rd.is_some() || self.step >= 1000;
-                let skip = t > 0.4 && ready && ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(Key::Escape) || i.key_pressed(Key::Space));
+                let skip = self.set.intro_seen && t > 0.4 && ready && ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(Key::Escape) || i.key_pressed(Key::Space));
                 let logo = self.logo.id();
                 let mut fin = false;
-                full.show(ctx, |ui| fin = screens::loading(ui, logo, t, if ready { 1.0 } else { 0.4 }));
+                full.show(ctx, |ui| fin = screens::loading(ui, logo, t, if ready { 1.0 } else { 0.4 }, self.set.intro_seen));
                 if fin || skip {
+                    if !self.set.intro_seen { self.set.intro_seen=true; self.set.save(); }
                     self.go(Stage::Menu, now);
                     self.reopen(now);
                 }
@@ -1066,6 +1069,12 @@ impl App {
         if self.stage == Stage::Editor { self.link_window(ctx); }
         if self.stage != Stage::Loading { self.knock(ctx, now); }
         if self.stage != Stage::Loading { self.about_window(ctx); update::window(ctx); }
+        if self.stage!=Stage::Loading {
+            presence::draw(ctx,if self.stage==Stage::Editor {Some(self.view_rect)} else {None},self.set.hide_fps);
+            #[cfg(target_os="android")]
+            update::startup(ctx);
+        }
+        self.music_window(ctx);
         self.sounds(ctx, now, toasts);
     }
 }

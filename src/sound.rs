@@ -27,6 +27,14 @@ impl Track {
         let mut hint = Hint::new();
         if let Some(e) = p.extension().and_then(|e| e.to_str()) { hint.with_extension(e); }
         let src = MediaSourceStream::new(Box::new(std::fs::File::open(p).ok()?), Default::default());
+        Self::decode(hint,src)
+    }
+    fn phoenix() -> Option<Track> {
+        let mut hint=Hint::new();hint.with_extension("mp3");
+        let bytes: &[u8]=include_bytes!("../assets/phoenix.mp3");
+        Self::decode(hint,MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)),Default::default()))
+    }
+    fn decode(hint: Hint,src:MediaSourceStream)->Option<Track>{
         let mut pr = symphonia::default::get_probe().format(&hint, src, &FormatOptions { enable_gapless: true, ..Default::default() }, &Default::default()).ok()?;
         let (mut title, mut artist) = (String::new(), String::new());
         let mut read = |m: &MetadataRevision| for t in m.tags() { match t.std_key { Some(StandardTagKey::TrackTitle) => title = t.value.to_string(), Some(StandardTagKey::Artist) => artist = t.value.to_string(), _ => {} } };
@@ -83,6 +91,7 @@ impl Sound {
             // No audio device: end quietly, and later sends are ignored.
             let Ok((_out, h)) = rodio::OutputStream::try_default() else { return };
             let bank: Vec<(Fx, Vec<f32>)> = [Tick, Click, Toggle, Open, Done, Error, Boot].map(|f| (f, synth(f))).into();
+            let mut started=false;
             let mut tones: Vec<rodio::Sink> = vec![];
             let (mut sink, mut vol, mut on): (Option<rodio::Sink>, f32, bool) = (None, 0.0, false);
             let (mut theme, mut asked): (Option<Arc<Vec<f32>>>, bool) = (None, false);
@@ -108,6 +117,7 @@ impl Sound {
                     if let Ok(k) = rodio::Sink::try_new(&h) {
                         // Files that won't open are passed over; with none left, the theme plays.
                         for _ in 0..songs.len() { if let Some(t) = Track::open(&songs[at]) { k.append(t); break; } at = (at + 1) % songs.len(); }
+                        if k.empty() && !started { started=true; if let Some(track)=Track::phoenix(){ k.append(track); } }
                         if k.empty() { songs.clear(); if let Some(t) = &theme { k.append(Loop { s: t.clone(), i: 0 }); } }
                         if !k.empty() { vol = 0.0; k.set_volume(0.0); tell(songs.get(at).map(|_| at)); sink = Some(k); }
                         else if !asked { asked = true; let b = back.clone(); std::thread::spawn(move || { let _ = b.send(Msg::Theme(Arc::new(song()))); }); }
@@ -116,7 +126,7 @@ impl Sound {
                 if let Some(s) = &sink {
                     vol = if on { (vol + 0.025).min(1.0) } else { (vol - 0.04).max(0.0) };
                     // Finished records are mastered much louder than the theme.
-                    s.set_volume(vol * if songs.is_empty() { 0.55 } else { 0.22 });
+                    s.set_volume(vol * if songs.is_empty() { 0.25 } else { 0.22 });
                     if vol == 0.0 && !on { s.pause(); }
                 }
             }

@@ -63,26 +63,36 @@ fn glow(p: &Painter, c: Pos2, r: f32, col: Color32) {
     p.add(m);
 }
 
-pub const LOAD_TIME: f32 = 2.3;
-/// `done` is real progress, 0..1. Returns true once finished.
-pub fn loading(ui: &mut Ui, tex: TextureId, t: f32, done: f32) -> bool {
-    let r = ui.max_rect();
-    let p = ui.painter();
-    p.rect_filled(r, 0.0, BG);
-    let k = ease((t / LOAD_TIME).min(1.0)) * done;
-    let a = ease(t / 0.35) * (1.0 - ease((t - LOAD_TIME - 0.15) / 0.4));
-    let c = r.center();
-    let w = (r.width() * 0.5).min(460.0);
-    let side = (r.height() * 0.30).min(150.0);
-    logo(p, tex, Rect::from_center_size(pos2(c.x, c.y - side * 0.55), Vec2::splat(side)), 1.0, 0.0, fade(Color32::WHITE, a));
-    p.text(pos2(c.x, c.y + side * 0.1), Align2::CENTER_CENTER, "RUFORMA STUDIO", wide(22.0), fade(Color32::WHITE, a));
-    // One wide outlined bar that fills from the left.
-    let bar = Rect::from_center_size(pos2(c.x, (c.y + side * 0.65).min(r.bottom() - 24.0)), vec2(w, 18.0));
-    p.rect_stroke(bar, 0.0, Stroke::new(2.0, fade(Color32::WHITE, a)), StrokeKind::Inside);
-    let inner = bar.shrink(4.0);
-    p.rect_filled(Rect::from_min_size(inner.min, vec2(inner.width() * k, inner.height())), 0.0, fade(Color32::WHITE, a));
+pub const LOAD_TIME: f32 = 8.8;
+pub fn loading(ui: &mut Ui, _tex: TextureId, t: f32, done: f32, seen: bool) -> bool {
+    let r=ui.max_rect();
+    let p=ui.painter();
+    let smooth=|x:f32| {let v=x.clamp(0.,1.); v*v*(3.-2.*v)};
+    p.rect_filled(r,0.,Color32::from_gray((255.*smooth(t/1.85)) as u8));
+    let id=Id::new("imo-intro");
+    let tex=ui.ctx().data(|d|d.get_temp::<TextureHandle>(id)).unwrap_or_else(||{
+        let im=image::load_from_memory(include_bytes!("../assets/imo.webp")).unwrap().thumbnail(512,512).to_rgba8();
+        let tex=ui.ctx().load_texture("IMO",ColorImage::from_rgba_unmultiplied([im.width() as usize,im.height() as usize],&im),TextureOptions::LINEAR);
+        ui.ctx().data_mut(|d|d.insert_temp(id,tex.clone()));tex
+    });
+    let c=r.center();
+    let k=r.width().min(r.height());
+    let a=smooth((t-1.7)/1.15)*(1.-smooth((t-3.65)/0.95));
+    if a>0. {p.image(tex.id(),Rect::from_center_size(c,Vec2::splat(k*(0.39+0.04*smooth(t/4.6)))),Rect::from_min_max(Pos2::ZERO,pos2(1.,1.)),fade(Color32::WHITE,a));}
+    if t>=4.6 {
+        let a=smooth((t-4.6)/0.28);
+        let n=1+(29999.*smooth((t-4.85)/2.4)) as u32;
+        let label=if n==30000 {"30,000+".to_owned()} else if n>=1000 {format!("{},{:03}",n/1000,n%1000)} else {n.to_string()};
+        let sz=(k*0.17).min(104.);
+        let at=c-vec2(0.,sz*0.28);
+        glow(p,at,sz*2.6,fade(Color32::from_rgba_unmultiplied(25,255,115,65),a));
+        for dir in 0..12 {p.text(at+Vec2::angled(dir as f32*0.524)*3.,Align2::CENTER_CENTER,label.as_str(),wide(sz),fade(Color32::from_rgba_unmultiplied(0,255,96,18),a));}
+        p.text(at,Align2::CENTER_CENTER,label,wide(sz),fade(Color32::from_rgb(0,161,77),a));
+        p.text(c+vec2(0.,sz*0.58),Align2::CENTER_CENTER,"People Waiting",bold(sz*0.37),fade(Color32::from_rgb(19,21,27),a));
+    }
+    if seen {p.text(r.right_bottom()-vec2(20.,18.),Align2::RIGHT_BOTTOM,"Tap to skip",font(14.),Color32::GRAY);}
     ui.ctx().request_repaint();
-    t > LOAD_TIME + 0.55 && done >= 1.0
+    t>=LOAD_TIME && done>=1.
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -95,7 +105,14 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
     let r = ui.max_rect();
     let p = ui.painter().clone();
     p.rect_filled(r, 0.0, BG);
-    backdrop(ui, fade(Color32::from_gray(50), ease(t / 1.4)));
+    backdrop(ui, fade(Color32::from_gray(64), ease(t / 1.4)));
+    glow(&p,r.center()+vec2(-r.width()*0.32,16.0*t.sin()),r.width()*0.54,Color32::from_rgba_unmultiplied(255,83,25,85));
+    glow(&p,r.right_center(),r.width()*0.6,Color32::from_rgba_unmultiplied(94,48,245,108));
+    for i in 1..42 {
+        let f=i as f32;
+        let pos=r.min+vec2(r.width()*(f*0.618+t*0.006).fract(),r.height()*(1.-(f*0.423+t*(0.016+0.002*(f%7.))).fract()));
+        p.circle_filled(pos,1.+f%2.,Color32::from_rgba_unmultiplied(255,184,97,90));
+    }
     let narrow = r.width() < 520.0;
     let low = r.height() < 480.0;
     let mut out = None;
@@ -134,18 +151,19 @@ pub fn menu(ui: &mut Ui, tex: TextureId, t: f32, recent: &[String]) -> Option<Me
     let left = if columns {x} else {r.center().x-body_w*0.5};
     let h = (bottom-header.bottom()).max(60.0);
     let y = header.bottom()+((h-290.0)*0.35).max(0.0)+if low {36.0} else {52.0};
-    p.text(pos2(left,y-21.0),Align2::LEFT_CENTER,"New project",bold(if low {16.0} else {21.0}),TEXT);
+    p.text(pos2(left,y-21.0),Align2::LEFT_CENTER,"CREATE  /  NEW PROJECT",bold(if low {16.0} else {21.0}),TEXT);
     let cw = (body_w-12.0)*0.5;
     let reserve = if !columns && !recent.is_empty() && h>200.0 {72.0} else {0.0};
     let ch = (bottom-y-12.0-reserve).clamp(52.0,220.0);
     for (i,(st,title,caption)) in [(Start::Empty,"Empty scene","Build from scratch"),(Start::Dummy,"Dummy scene","Start with a character")].into_iter().enumerate() {
         let b = Rect::from_min_size(pos2(left+i as f32*(cw+12.0),y),vec2(cw,ch));
         let q = button(ui,b,title);
+        let b=if q.is_pointer_button_down_on(){b.shrink(3.)}else if q.hovered(){b.expand(2.)}else{b};
         let accent = if i==0 {red} else {Color32::from_rgb(174,147,255)};
-        p.rect_filled(b,12.0,if q.hovered() {HOVER} else if i==0 {Color32::from_rgb(38,23,25)} else {Color32::from_rgb(28,25,42)});
+        p.rect_filled(b,12.0,if q.hovered() {HOVER} else if i==0 {Color32::from_rgb(54,29,25)} else {Color32::from_rgb(36,29,60)});
         p.rect_stroke(b,12.0,Stroke::new(1.0,if q.hovered() {accent} else {LINE}),StrokeKind::Inside);
         let clip = p.with_clip_rect(b.shrink(2.0));
-        if ch>75.0 { art(&clip,st,b.center()-vec2(0.0,18.0),((ch-52.0)*0.24).min(cw*0.16),t*0.35,enter(i as f32),0.0); }
+        if ch>75.0 { art(&clip,st,b.center()-vec2(0.0,18.0),((ch-52.0)*0.24).min(cw*0.16),t*0.52,enter(i as f32),0.0); }
         let sub = ch>112.0 && cw>165.0;
         let row = b.left_bottom()+vec2(12.0,if sub {-37.0} else {-21.0});
         clip.text(row,Align2::LEFT_CENTER,title,bold(if cw<180.0 {12.0} else {16.0}),TEXT);

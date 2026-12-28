@@ -42,7 +42,7 @@ fn resize(w: f32, h: f32, scale: f32, mut inset: [f32; 4]) {
         if h - inset[1] - inset[3] < h * 0.2 { (inset[1], inset[3]) = (0.0, 0.0); }
         a.size = [w.max(1.0), h.max(1.0)];
         // A phone's screen is small, so fit more on it.
-        a.scale = if phone { scale * 0.68 } else { scale };
+        a.scale = if phone { scale * 0.73 } else { scale };
         a.inset = inset;
     })
 }

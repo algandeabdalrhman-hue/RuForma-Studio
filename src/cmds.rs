@@ -151,9 +151,6 @@ pub fn table() -> &'static [Cmd] {
         add(C::Xray, "X-ray", ph::SCAN, "View", ANY, Some((a, K::Z)));
         add(C::Wire, "Show wires", ph::POLYGON, "View", ANY, None);
         add(C::Grid, "Show grid", ph::GRID_FOUR, "View", ANY, None);
-        add(C::Lighting, "Lighting…", ph::SUN_HORIZON, "View", ANY, None);
-        add(C::Base, "Show baseplate", ph::CHECKERBOARD, "View", ANY, None);
-        add(C::Shadows, "Shadows", ph::SUN, "View", ANY, None);
         add(C::Checker, "Checker texture", ph::CHECKERBOARD, "View", ANY, None);
         add(C::UvWin, "UV layout", ph::IMAGE, "View", ANY, None);
         add(C::Fps, "FPS counter", ph::GAUGE, "View", ANY, None);

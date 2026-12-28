@@ -1,10 +1,10 @@
 //! Look and feel: black surfaces, thin lines, plain white icons. Colour is kept for the model.
 use egui::*;
 pub const BG: Color32 = Color32::from_rgb(0, 0, 0);
-pub const PANEL: Color32 = Color32::from_rgb(0, 0, 0);
-pub const RAISED: Color32 = Color32::from_rgb(13, 13, 15);
-pub const HOVER: Color32 = Color32::from_rgb(20, 20, 23);
-pub const LINE: Color32 = Color32::from_rgb(34, 34, 38);
+pub const PANEL: Color32 = Color32::from_rgb(19, 22, 29);
+pub const RAISED: Color32 = Color32::from_rgb(30, 34, 43);
+pub const HOVER: Color32 = Color32::from_rgb(44, 54, 68);
+pub const LINE: Color32 = Color32::from_rgb(54, 65, 83);
 pub const TEXT: Color32 = Color32::from_rgb(236, 236, 238);
 pub const DIM: Color32 = Color32::from_rgb(146, 146, 152);
 pub const HOT: Color32 = Color32::from_rgb(255, 132, 48);
@@ -14,7 +14,7 @@ pub const GREEN: Color32 = Color32::from_rgb(92, 220, 122);
 pub const YELLOW: Color32 = Color32::from_rgb(255, 200, 61);
 pub const RED: Color32 = Color32::from_rgb(255, 84, 94);
 /// Behind whatever is picked.
-pub const PICK: Color32 = Color32::from_rgb(34, 34, 38);
+pub const PICK: Color32 = Color32::from_rgb(54, 65, 83);
 
 pub fn glyph(p: &Painter, c: Pos2, g: &str, size: f32, col: Color32) { p.text(c, Align2::CENTER_CENTER, g, font(size), col); }
 
