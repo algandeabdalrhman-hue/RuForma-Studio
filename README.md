@@ -1,17 +1,31 @@
-![RuForma Studio — Mobile 3D editor](docs/ruforma.svg)
+<p align="center">
+  <img src="docs/mesh-code-4.webp" width="300" alt="RuForma Studio — white F with the red crab mascot, Mesh Code 4.0">
+</p>
 
 <p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio.apk"><strong>Download Android APK</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases">Releases</a> &nbsp; · &nbsp;
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/actions/runs/52221384658/artifacts/18022316371"><img src="docs/download-windows.svg" width="368" alt="Download for Windows — x64   /   v1.0.13   /   ZIP"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio.apk"><img src="docs/download-android.svg" width="220" alt="Android — ARM 32 + 64   /   APK"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/actions/runs/52221384658/artifacts/18019739370"><img src="docs/download-ios.svg" width="220" alt="iPhone &amp; iPad — v1.0.13   /   IPA in ZIP"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases"><strong>All releases</strong></a> &nbsp; · &nbsp;
   <a href="#connect-an-ai-assistant">Connect AI</a> &nbsp; · &nbsp;
   <a href="https://discord.gg/RjJZKQFVKd">Discord</a>
 </p>
 
-RuForma Studio lets you build 3D models on your phone, animate them on a timeline and export them for use in other editors. Work by hand or invite an AI assistant into the same scene through the Model Context Protocol (MCP).
+**Android** downloads the latest public APK. **Windows and iOS** are older v1.0.13 builds. Sign in to GitHub to download the ZIP files from [GitHub Actions](https://github.com/imnotnathan99-dev/RuForma-Studio/actions/runs/52221384658) before March 28, 2027. Extract the ZIP to find the Windows EXE or iOS IPA.
+
+# RuForma Studio
+
+RuForma Studio lets you build 3D models on your phone or PC, animate them on a timeline and export them for use in other editors. Work by hand or invite an AI assistant into the same scene through the Model Context Protocol (MCP).
 
 [![Red dragon with ivory horns in the Building workspace, with individual spine parts listed in Explorer](docs/screenshots/dragon.webp)](docs/screenshots/dragon.webp)
 
-## Start a project
+## Start a project on Android
 
 1. [Install the latest APK](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio.apk). The same APK supports 32-bit and 64-bit ARM Android devices. Connect to the internet at launch for the version check.
 2. Choose **Empty scene** to start from scratch or **Dummy scene** to try character tools. Pick **Auto** if you're unsure which scripting language to use.
