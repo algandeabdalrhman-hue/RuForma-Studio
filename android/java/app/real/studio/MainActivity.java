@@ -169,7 +169,7 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onResume() { super.onResume(); rest(); screen.onResume(); screen.post(this::immerse); }
-    @Override protected void onDestroy() { rest(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (pairing != null) pairing.dismiss(); rest(); super.onDestroy(); }
     /** The drawing thread still takes jobs while there is nothing to draw on. */
     private void work() { if (away) screen.queueEvent(() -> { final boolean on = Core.work(); hands.post(() -> { if (!away) return; if (on) hands.postDelayed(work, 250); else rest(); }); }); }
     private void rest() { away = false; hands.removeCallbacks(work); stopService(new Intent(this, Stay.class)); }
@@ -190,6 +190,7 @@ public final class MainActivity extends Activity {
                     giving = v;
                     startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, new File(v).getName()), GIVE);
                     break;
+                case "pairCode": showPairCode(); break;
                 case "copy": ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("RuForma Studio", v)); break;
                 case "update": downloadUpdate(v); break;
                 case "url": startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(v))); break;
@@ -198,6 +199,60 @@ public final class MainActivity extends Activity {
             }
         } catch (ActivityNotFoundException e) { say("This phone has no app for that"); }
     }
+    // Own the input connection for the whole edit, independently of the GL surface.
+    private android.app.AlertDialog pairing;
+    private void showPairCode() {
+        if (isFinishing() || isDestroyed() || pairing != null) return;
+        android.widget.EditText field = new android.widget.EditText(this);
+        field.setHint("32-character pair code");
+        field.setSingleLine(true);
+        field.setSaveEnabled(false);
+        if (Build.VERSION.SDK_INT >= 26) field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Pair with IMO Studio").setView(field)
+                .setNegativeButton("Cancel", null).setNeutralButton("Paste", null)
+                .setPositiveButton("Connect", null).create();
+        pairing = dialog;
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dialog.setOnDismissListener(d -> { field.setText(""); pairing = null; });
+        dialog.show();
+        dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            try {
+                ClipboardManager manager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                ClipData clip = manager.getPrimaryClip();
+                CharSequence value = clip != null && clip.getItemCount() > 0 ? clip.getItemAt(0).getText() : null;
+                String code = value == null ? "" : value.toString().trim();
+                if (!code.matches("[0-9a-fA-F]{32}")) {
+                    say("Copy the pair code from IMO first.");
+                    return;
+                }
+                field.setText(code);
+                field.setSelection(code.length());
+                field.setError(null);
+            } catch (SecurityException e) { say("Clipboard unavailable. Enter the code manually."); }
+        });
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String code = field.getText().toString().trim();
+            if (!code.matches("[0-9a-fA-F]{32}")) {
+                field.setError("Enter all 32 characters (0–9 and A–F).");
+                return;
+            }
+            screen.send(() -> Core.pairCode(code));
+            dialog.dismiss();
+            say("Code loaded. Choose Send to IMO.");
+        });
+        field.setOnEditorActionListener((v, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_DONE) return false;
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            return true;
+        });
+    }
+
     private boolean updating;
     private void downloadUpdate(String requested) {
         // Both APKs share the editor. Never install the old Real package over the standalone edition.

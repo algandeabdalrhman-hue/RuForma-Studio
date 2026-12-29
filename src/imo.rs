@@ -3,7 +3,9 @@ use std::{sync::mpsc::{channel,Receiver},time::Duration};
 type Job=Receiver<Result<Done,String>>;
 #[derive(Default)]
 pub struct Link {
-    code:String, paired:String, allow:bool, info:String, job:Option<Job>,
+    #[cfg(not(target_os="android"))]
+    code:String,
+    paired:String, allow:bool, info:String, job:Option<Job>,
 }
 fn send(sc:Scene,code:String)->Job {
     let (tx,rx)=channel();
@@ -21,7 +23,32 @@ fn send(sc:Scene,code:String)->Job {
     });
     rx
 }
+#[test]
+fn studio_pair_code_entry() {
+    let mut link = Link::default();
+    let valid = "0123456789ABCDEF".repeat(2);
+    for wrong in ["", "abc", &"x".repeat(32), &"1".repeat(33)] {
+        link.pair(wrong);
+        assert!(link.paired.is_empty());
+    }
+    link.pair(&format!("  {valid}\n"));
+    assert_eq!(link.paired, valid.to_ascii_lowercase());
+    assert!(!link.allow);
+    assert!(!link.info.contains(&link.paired));
+}
+
 impl Link {
+    pub(crate) fn pair(&mut self, raw: &str) {
+        let code = raw.trim();
+        if code.len() == 32 && code.bytes().all(|b| b.is_ascii_hexdigit()) {
+            self.paired = code.to_ascii_lowercase();
+            self.allow = false;
+            self.info = "Code loaded. IMO verifies it on send.".into();
+        } else {
+            self.info = "Paste the 32-character pair code.".into();
+        }
+    }
+
     pub fn ai(&mut self,sc:&Scene)->Result<Out,String>{
         if !self.allow || self.paired.is_empty() || self.job.is_some(){return Err("Pair via IMO and enable Allow AI for this transfer in RuForma first.".into());}
         self.allow=false;
@@ -39,12 +66,17 @@ impl Link {
             }
         }
         if self.paired.is_empty(){
-            ui.add(egui::TextEdit::singleline(&mut self.code).password(true).hint_text("Pair code").char_limit(40));
-            if ui.button("Connect").clicked(){
-                let code=self.code.trim();
-                if code.len()==32 && code.bytes().all(|b|b.is_ascii_hexdigit()){
-                    self.paired=code.to_ascii_lowercase();self.code.clear();self.info="Code loaded. IMO verifies it on send.".into();
-                }else{self.info="Paste the 32-character pair code.".into();}
+            #[cfg(target_os="android")]
+            if ui.button("Enter or paste pair code").clicked() {
+                crate::mobile::ask("pairCode".into());
+            }
+            #[cfg(not(target_os="android"))]
+            {
+                ui.add(egui::TextEdit::singleline(&mut self.code).password(true).hint_text("Pair code").char_limit(40));
+                if ui.button("Connect").clicked() {
+                    self.pair(&self.code.clone());
+                    if !self.paired.is_empty() { self.code.clear(); }
+                }
             }
         }else{
             ui.label("Visible objects, embedded textures and animation via a temporary GLB relay. Limit 16 MiB.");
