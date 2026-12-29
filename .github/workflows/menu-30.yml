@@ -13,24 +13,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libxkbcommon-dev xdotool xvfb imagemagick
+      - run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libxkbcommon-dev xdotool xvfb imagemagick x11-utils
       - name: Launch phone layout directly at template picker in a clean test profile
         run: |
           sed -i 's/if fin || skip {/if ready {/;s/if fin \&\& !skip {self.donations.open=true;}//;s/\[390.0, 844.0\]/[844.0, 390.0]/;s/\[360.0, 480.0\]/[320.0, 280.0]/' src/lib.rs
           cargo build --locked --bin real --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.opt-level=0'
+      - name: Capture virtual display
+        run: |
           cat > /tmp/show.sh <<'SH'
           set -e
           LIBGL_ALWAYS_SOFTWARE=1 target/debug/real --phone &
           pid=$!
           trap 'kill "$pid" || true' EXIT
-          win=$(timeout 30 xdotool search --sync --onlyvisible --name 'RuForma Studio'|head -1)
+          sleep 2
+          xwininfo -root -tree
+          win=$(xdotool search --onlyvisible --pid "$pid" |tail -1)
+          test -n "$win"
           sleep 9
-          import -window "$win" -resize 700x -quality 84 landscape.jpg
+          timeout 10 import -window root -crop 844x390+0+0 +repage -resize 700x -quality 84 landscape.jpg
           xdotool windowsize "$win" 390 844
           sleep 3
-          import -window "$win" -resize 340x -quality 84 portrait.jpg
+          timeout 10 import -window root -crop 390x844+0+0 +repage -resize 340x -quality 84 portrait.jpg
           SH
-          xvfb-run -a -s "-screen 0 1024x960x24" bash /tmp/show.sh
+          timeout 60 xvfb-run -a -s "-screen 0 1024x960x24" bash /tmp/show.sh
       - uses: actions/upload-artifact@v4
         with:
           name: template-preview
