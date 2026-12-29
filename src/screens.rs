@@ -119,7 +119,7 @@ pub struct Starters {
     images:std::collections::HashMap<String,Option<TextureHandle>>,
     pending:Option<std::sync::mpsc::Receiver<(String,Option<ColorImage>)>>,
     page:usize,
-    frames: Option<[std::sync::Arc<crate::render::Frame>; 2]>,
+    frames: Option<[std::sync::Arc<crate::render::Frame>; 4]>,
 }
 impl Starters {
     pub fn clear(&mut self) { self.choosing=None; self.frames=None; self.images.clear(); self.pending=None; self.page=0; }
@@ -168,12 +168,12 @@ impl Starters {
         use egui_glow::glow::HasContext;
         let Some(rd)=rd.clone() else {return};
         let plain=self.plain;
-        let frames=self.frames.get_or_insert_with(|| [Start::Empty,Start::Dummy].map(|start| {
+        let frames=self.frames.get_or_insert_with(|| [Start::Empty,Start::Dummy,Start::R6,Start::R15].map(|start| {
             let mut ed=crate::editor::Editor::new(crate::starter(start));
             ed.scene.sky.plain=plain;
             ed.grid=false;
-            if start==Start::Dummy {
-                if let Ok(objects)=crate::io::dummy() {ed.insert(objects,"Dummy",Some(2.));}
+            if start!=Start::Empty {
+                if start==Start::Dummy {if let Ok(objects)=crate::io::dummy() {ed.insert(objects,"Dummy",Some(2.));}}
                 ed.sel.clear();
                 ed.cam.view(-1.23,0.13);
                 ed.frame_all();
@@ -264,23 +264,25 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
     let cw = (body_w-12.0)*0.5;
     let reserve = if !columns && !recent.is_empty() && h>158.0 {94.0} else {0.0};
     let ch = (bottom-y-14.0-reserve).clamp(52.0,340.0);
-    let stacked=columns && ch>=142.;
-    for (i,(st,title,caption)) in [(Start::Empty,"Empty baseplate","Build from scratch"),(Start::Dummy,"Start with dummy","Character ready to pose")].into_iter().enumerate() {
-        let b = if stacked {Rect::from_min_size(pos2(left,y+i as f32*(ch+6.)*0.5),vec2(body_w,(ch-6.)*0.5))}else{Rect::from_min_size(pos2(left+i as f32*(cw+12.0),y),vec2(cw,ch))};
+    let row_h=(ch-6.)*0.5;
+    let compact_card=row_h<87. && cw>135.;
+    for (i,(st,title)) in [(Start::Empty,"Empty baseplate"),(Start::Dummy,"Start with dummy"),
+        (Start::R6,"R6 · Noob"),(Start::R15,"R15 · Dummy")].into_iter().enumerate() {
+        let b=Rect::from_min_size(pos2(left+(i%2) as f32*(cw+12.),y+(i/2) as f32*(row_h+6.)),vec2(cw,row_h));
         let q = button(ui,b,title);
         let accent = if i==0 {red} else {Color32::from_rgb(255,85,98)};
         p.rect_filled(b,5.,if q.hovered(){HOVER}else{Color32::from_rgb(44,44,48)});
         let clip=p.with_clip_rect(b.shrink(2.));
-        let preview=if stacked {
-            Rect::from_min_size(b.min+vec2(3.,3.),vec2((b.width()*0.37).min(180.),b.height()-6.))
-        }else{Rect::from_min_max(b.min+vec2(3.,3.),b.max-vec2(3.,31.))};
+        let label_h=if row_h<62.{17.}else{24.};
+        let preview=if compact_card {
+            Rect::from_min_size(b.min+vec2(3.,3.),vec2((cw*0.34).min(row_h*1.3),row_h-6.))
+        }else{Rect::from_min_max(b.min+vec2(3.,3.),b.max-vec2(3.,label_h))};
         if preview.height()>5. {cards.preview(i,&clip,preview,rd);}
-        let row=if stacked {pos2(preview.right()+10.,b.center().y-9.)}else{b.left_bottom()+vec2(7.,-16.)};
-        clip.text(row,Align2::LEFT_CENTER,title,bold(if body_w<365. {11.}else{14.}),TEXT);
-        if stacked {
-            clip.text(row+vec2(0.,20.),Align2::LEFT_CENTER,caption,font(if body_w<365.{10.}else{12.}),DIM);
-            if body_w>375. {glyph(&clip,b.right_center()-vec2(17.,0.),ph::PLUS,18.,accent);}
-        }
+        let row=if compact_card {pos2(preview.right()+5.,b.center().y)}else{b.left_bottom()+vec2(6.,-label_h*0.5)};
+        let space=b.right()-row.x;
+        let label=if space<115. && i<2 {["Empty","Dummy"][i]}else{title};
+        clip.text(row,Align2::LEFT_CENTER,label,bold(if space<110.{11.}else if space<150.{12.}else{14.}),TEXT);
+        if space>175. {glyph(&clip,pos2(b.right()-14.,row.y),ph::PLUS,16.,accent);}
         if q.clicked() { cards.choosing=Some(st); }
     }
     let rx = if columns {left+body_w+24.0} else {left};
@@ -348,20 +350,16 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
         p.with_clip_rect(b).text(b.left_center()+vec2(54.0,0.0),Align2::LEFT_CENTER,title,font(if width<320.0 {11.0} else {14.0}),TEXT);
         if q.clicked(){ui.ctx().open_url(OpenUrl {url:url.to_owned(),new_tab:true});}
     }
-    if let Some(mut st)=cards.choosing {
+    if let Some(st)=cards.choosing {
         use crate::scene::Language;
         let mut cancel=false;
         let response=egui::Modal::new(Id::new("project-language")).show(ui.ctx(),|ui|{
             let w=(ui.ctx().screen_rect().width()-52.).clamp(210.,480.);
             ui.set_width(w);
             ui.horizontal(|ui|{
-                ui.label(RichText::new("New project").font(bold(18.)).color(TEXT));
+                ui.label(RichText::new(match st {Start::R6=>"R6 · Noob",Start::R15=>"R15 · Dummy",_=>"New project"}).font(bold(18.)).color(TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ cancel=ui.button("Cancel").clicked(); });
             });
-            ui.horizontal_wrapped(|ui|{
-                ui.selectable_value(&mut st,Start::Empty,"Empty");ui.selectable_value(&mut st,Start::Dummy,"Dummy");
-                ui.selectable_value(&mut st,Start::R6,"R6 Rig");ui.selectable_value(&mut st,Start::R15,"R15 Rig");
-            });cards.choosing=Some(st);
             ui.label("Choose a scripting language for AI builds");
             ui.add_space(5.);
             ui.spacing_mut().item_spacing=vec2(6.,6.);

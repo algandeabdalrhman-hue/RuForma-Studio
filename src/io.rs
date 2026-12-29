@@ -1080,3 +1080,8 @@ pub fn imo_glb(sc:&Scene)->Res<Vec<u8>>{
     let lamps:Vec<_>=sc.objects.iter().filter(|o|o.visible&&o.lamp.is_some()).collect();
     glb(sc,&list,&lamps,1.)
 }
+
+pub(crate) fn template_parts(bytes:&[u8])->Res<Vec<Object>>{
+    let (doc,buffers,images)=gltf::import_slice(bytes).map_err(es)?;
+    imp_gltf(doc,buffers,images)
+}
