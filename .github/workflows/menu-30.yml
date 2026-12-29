@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libxkbcommon-dev xdotool xvfb imagemagick x11-utils
+      - run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libgl1-mesa-dri xdotool xvfb imagemagick x11-utils
       - name: Launch phone layout directly at template picker in a clean test profile
         run: |
           sed -i 's/if fin || skip {/if ready {/;s/if fin \&\& !skip {self.donations.open=true;}//;s/\[390.0, 844.0\]/[844.0, 390.0]/;s/\[360.0, 480.0\]/[320.0, 280.0]/' src/lib.rs
@@ -25,9 +25,9 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE=1 target/debug/real --phone &
           pid=$!
           trap 'kill "$pid" || true' EXIT
-          sleep 2
+          sleep 5
           xwininfo -root -tree
-          win=$(xdotool search --onlyvisible --pid "$pid" |tail -1)
+          win=$(xdotool search --onlyvisible --name "RuForma Studio" |tail -1)
           test -n "$win"
           sleep 9
           timeout 10 import -window root -crop 844x390+0+0 +repage -resize 700x -quality 84 landscape.jpg
