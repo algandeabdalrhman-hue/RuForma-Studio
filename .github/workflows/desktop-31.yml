@@ -1,0 +1,44 @@
+name: Attach RuForma 1.0.31 Windows
+on:
+  push:
+    branches: [app-build-1.0.13]
+    paths: ['.github/workflows/desktop-31.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE: 25fb2018df263a31542135b6e9951c212a2acadd
+    steps:
+      - name: Verify build and attach matching Windows archive
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          for attempt in {1..50}; do
+            if gh api "$api/releases/tags/v1.0.31" --silent 2>/dev/null; then break; fi
+            sleep 30
+          done
+          gh api "$api/releases/tags/v1.0.31" | jq -e --arg sha "$SOURCE" '.target_commitish==$sha and (.draft|not)'
+          run="$api/actions/runs/52514732253"
+          gh api "$run" | jq -e --arg sha "$SOURCE" '.conclusion=="success" and .head_sha==$sha'
+          gh api "$run/artifacts" | jq -e '.artifacts[]|select(.name=="RuForma-Windows" and .expired==false)' > win.json
+          gh api "$api/actions/artifacts/$(jq -r .id win.json)/zip" > RuForma-Studio-Windows-x64.zip
+          echo "$(jq -r '.digest|split(":")[1]' win.json)  RuForma-Studio-Windows-x64.zip" | sha256sum -c -
+          unzip -tq RuForma-Studio-Windows-x64.zip
+          unzip -Z1 RuForma-Studio-Windows-x64.zip | grep -Fx 'RuForma-Studio.exe'
+          gh release upload v1.0.31 RuForma-Studio-Windows-x64.zip
+          gh release view v1.0.31 --json body --jq .body > notes.md
+          cat >>notes.md <<'NOTES'
+
+          **Save Keyframes** · In Animate, add a key to a part, move the playhead, pose the part and add another key. Choose Save Keyframes (Save KF on small screens). The animation-only RBXM contains a KeyframeSequence for a matching rig. In IMO Studio, select the rig in the Animation Editor and import the RBXM from the clip menu.
+
+          This saves object position, rotation, timing and looping. Keep the RuForma project for scale keys, audio, camera shots and the model.
+          
+          **Windows x64** · Extract the Windows ZIP and run RuForma-Studio.exe.
+          NOTES
+          gh release edit v1.0.31 --notes-file notes.md
