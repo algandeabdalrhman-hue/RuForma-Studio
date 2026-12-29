@@ -1,5 +1,5 @@
 #![allow(clippy::too_many_arguments, float_literal_f32_fallback)]
-mod health; mod donate; mod blocks; mod scenes; mod visitors; mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
+mod imo; mod health; mod donate; mod blocks; mod scenes; mod visitors; mod presence; mod agent; mod anim; mod live; mod py; mod proportions; mod camera; mod cmds; mod csg; mod editor; mod files; mod io; mod light; mod link; mod mesh; mod modifiers; mod ops; mod panels; mod prims; mod render; mod scene; mod screens;
 mod ribbon; mod update; mod about; mod sfx; mod skin; mod drive; mod motor; mod rig; mod clips; mod tex; mod forge; mod craft; mod media; mod video; #[rustfmt::skip] mod aac_tables; mod sculpt; #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))] mod soft; mod sound; mod theme; mod timeline; mod vfx; mod viewport;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile;
@@ -108,6 +108,7 @@ fn model_job(mut copy:Editor,tool:&str,args:&serde_json::Value,voxel:bool)->Buil
 struct App {
     health: health::Monitor,
     donations: donate::Panel,
+    imo:imo::Link,
     scenes_open:bool,
     download:Option<Receiver<Result<(PathBuf,String),String>>>,
     last_build:String,
@@ -182,6 +183,7 @@ fn starter(s: Start) -> Scene {
         Start::Cube => add(Prim::Cube, [0., 0., 1.], 2.0, [0.8; 3]),
         Start::Sculpt => { let mut m = build(Prim::Cube, &Prim::Cube.defaults()); for _ in 0..5 { m = modifiers::catmull_clark(&m); } let r = 1.2; m.pos.iter_mut().for_each(|p| *p = p.normalize() * r); let mut o = Object::new("Clay", m); o.pos.z = 1.2; o.mats[0].color = [0.76, 0.62, 0.55, 1.0]; sc.objects.push(o); }
         Start::Empty | Start::Dummy => {}
+        Start::R6 | Start::R15 => imo::rig(&mut sc,s==Start::R15),
     }
     sc
 }
@@ -195,7 +197,7 @@ impl App {
     fn new(ctx: &Context, files: Vec<PathBuf>, skip: bool) -> Self {
         let logo = Self::look(ctx);
         let set = Settings::load();
-        let a = App { health:Default::default(), donations:Default::default(), last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
+        let a = App { imo:Default::default(), health:Default::default(), donations:Default::default(), last_build:String::new(), scenes_open:false, download:None, building:None, road: None, stage: if skip { Stage::Editor } else { Stage::Loading }, t0: -1.0, step: 0, logo, rd: None, ed: Editor::new(starter(if files.is_empty() { Start::Cube } else { Start::Empty })), view: Default::default(), cards: Default::default(), fullscreen: false, panels: Default::default(), side: true, set, jobs: vec![], search: None, keys: false, sound: Sound::new(), link: None, link_open: false, shot: None, view_rect: Rect::NOTHING, sheet: None, time: Default::default(), sun_open: false, media: Default::default(), sun_drag: false, find: String::new(), fx: None, add_at: None, presses: Default::default(), uv: false, export: None, ask: None, quit_ok: false, pending: files, music_open: false, music_err: String::new(), song: (-99.0, 0), home: false, knocks: vec![], held: Default::default(), away: Away { lost: if MOBILE { Self::lost() } else { None }, ..Default::default() }, refused: (String::new(), -99.0) };
         a.send_songs();
         a
     }
@@ -365,7 +367,7 @@ impl App {
         line(if s.artist.is_empty() { "Unknown artist" } else { &s.artist }, font(12.5), DIM, r.top() + 30.0);
         ctx.request_repaint();
     }
-    fn go(&mut self, s: Stage, now: f64) { self.view.stop_pad(); self.fullscreen=false; self.sheet=None; self.cards.clear(); self.view.guests.reset_view(); self.last_build.clear(); self.stage = s; self.t0 = now; }
+    fn go(&mut self, s: Stage, now: f64) { self.imo=Default::default(); self.view.stop_pad(); self.fullscreen=false; self.sheet=None; self.cards.clear(); self.view.guests.reset_view(); self.last_build.clear(); self.stage = s; self.t0 = now; }
     fn start(&mut self, s: Start, now: f64) {
         self.ed = Editor::new(starter(s));
         self.ed.scene.sky.plain = self.cards.plain;
@@ -1052,7 +1054,7 @@ impl App {
             }
             let had = self.ed.have();
             let mut route=vec![];
-            let r = if self.ed.modal.is_some() { Err("The user is in the middle of a move. Try again in a moment.".into()) } else if q.tool=="screenshot" && q.args["view"].as_str().is_some_and(|v|v!="current") {
+            let r = if self.ed.modal.is_some() { Err("The user is in the middle of a move. Try again in a moment.".into()) } else if q.tool=="send_to_imo" || (q.tool=="scenes" && q.args["action"]=="send_to_imo") {self.imo.ai(&self.ed.scene)} else if q.tool=="screenshot" && q.args["view"].as_str().is_some_and(|v|v!="current") {
                 let args=serde_json::json!({"views":[q.args["view"]],"time":q.args["time"]});
                 agent::run_tracked(&mut self.ed,"look_around",&args,&mut route)
             } else { agent::run_tracked(&mut self.ed,&q.tool,&q.args,&mut route) };

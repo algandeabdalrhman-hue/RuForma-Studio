@@ -110,7 +110,7 @@ pub fn loading(ui: &mut Ui, _tex: TextureId, t: f32, done: f32, seen: bool) -> b
 pub enum MenuAct { New(Start,crate::scene::Language), Open, Import, Recent(String), Donate, Settings, Link, About, Update, Quit }
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[allow(dead_code)]
-pub enum Start { Cube, Empty, Sculpt, Dummy }
+pub enum Start { Cube, Empty, Sculpt, Dummy, R6, R15 }
 
 #[derive(Default)]
 pub struct Starters {
@@ -348,7 +348,7 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
         p.with_clip_rect(b).text(b.left_center()+vec2(54.0,0.0),Align2::LEFT_CENTER,title,font(if width<320.0 {11.0} else {14.0}),TEXT);
         if q.clicked(){ui.ctx().open_url(OpenUrl {url:url.to_owned(),new_tab:true});}
     }
-    if let Some(st)=cards.choosing {
+    if let Some(mut st)=cards.choosing {
         use crate::scene::Language;
         let mut cancel=false;
         let response=egui::Modal::new(Id::new("project-language")).show(ui.ctx(),|ui|{
@@ -358,6 +358,10 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
                 ui.label(RichText::new("New project").font(bold(18.)).color(TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ cancel=ui.button("Cancel").clicked(); });
             });
+            ui.horizontal_wrapped(|ui|{
+                ui.selectable_value(&mut st,Start::Empty,"Empty");ui.selectable_value(&mut st,Start::Dummy,"Dummy");
+                ui.selectable_value(&mut st,Start::R6,"R6 Rig");ui.selectable_value(&mut st,Start::R15,"R15 Rig");
+            });cards.choosing=Some(st);
             ui.label("Choose a scripting language for AI builds");
             ui.add_space(5.);
             ui.spacing_mut().item_spacing=vec2(6.,6.);

@@ -31,6 +31,7 @@ impl App {
                 if ui.button("Terms and copyright").clicked() { about::open(ui.ctx()); ui.close_menu(); }
             });
             }
+            ui.menu_button("IMO",|ui|self.imo.ui(ui,&self.ed.scene));
             ui.menu_button("Engines",|ui|{
                 for (flag,label) in [(false,"Mesh Code 4.0"),(true,"Voxel Engine 2.5")] {
                     if ui.selectable_value(&mut self.set.voxel,flag,label).clicked(){self.set.save();ui.close_menu();}

@@ -1073,3 +1073,10 @@ mod t {
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
+
+pub fn imo_glb(sc:&Scene)->Res<Vec<u8>>{
+    let list=items(sc,&ExportOpts::default());
+    if list.is_empty(){return Err("No visible geometry to send".into());}
+    let lamps:Vec<_>=sc.objects.iter().filter(|o|o.visible&&o.lamp.is_some()).collect();
+    glb(sc,&list,&lamps,1.)
+}
