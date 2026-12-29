@@ -1,0 +1,44 @@
+name: Attach RuForma 1.0.29 Windows
+on:
+  push:
+    branches: [app-build-1.0.13]
+    paths: ['.github/workflows/desktop-29.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE: ccb880470b2ca1522fe03ccc0f9946217fac350e
+    steps:
+      - name: Verify build and attach matching Windows archive
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          for attempt in {1..50}; do
+            if gh api "$api/releases/tags/v1.0.29" --silent 2>/dev/null; then break; fi
+            sleep 30
+          done
+          gh api "$api/releases/tags/v1.0.29" | jq -e --arg sha "$SOURCE" '.target_commitish==$sha and (.draft|not)'
+          run="$api/actions/runs/52463784603"
+          gh api "$run" | jq -e --arg sha "$SOURCE" '.conclusion=="success" and .head_sha==$sha'
+          gh api "$run/artifacts" | jq -e '.artifacts[]|select(.name=="RuForma-Windows" and .expired==false)' > win.json
+          gh api "$api/actions/artifacts/$(jq -r .id win.json)/zip" > RuForma-Studio-Windows-x64.zip
+          echo "$(jq -r '.digest|split(":")[1]' win.json)  RuForma-Studio-Windows-x64.zip" | sha256sum -c -
+          unzip -tq RuForma-Studio-Windows-x64.zip
+          unzip -Z1 RuForma-Studio-Windows-x64.zip | grep -Fx 'RuForma-Studio.exe'
+          gh release upload v1.0.29 RuForma-Studio-Windows-x64.zip
+          gh release view v1.0.29 --json body --jq .body > notes.md
+          cat >>notes.md <<'NOTES'
+
+          **R6 and R15** · Select a new project, then choose R6 Rig or R15 Rig in the project dialog. These are poseable block rigs for RuForma animation.
+
+          **IMO Studio Build 26** · Get a 15-minute pair code from IMO → MCP → RuForma. Enter the code in RuForma → IMO, then send the visible model yourself or allow a connected AI to use send_to_imo once. In IMO choose Receive model, review and insert. Transfers use a temporary GLB relay up to 16 MiB. Use local RBXM export when native Roblox parts are required.
+
+          **Windows x64** · Extract the Windows ZIP and run RuForma-Studio.exe.
+          NOTES
+          gh release edit v1.0.29 --notes-file notes.md
