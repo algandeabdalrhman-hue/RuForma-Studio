@@ -122,6 +122,7 @@ impl App {
         TopBottomPanel::top("ribbon").exact_height(h + 6.0).frame(egui::Frame::new().fill(RAISED).inner_margin(Margin::symmetric(8, 3))).show(ctx, |ui| ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x=3.;
             if tab==1 && ui.selectable_label(self.scenes_open,"Scenes").clicked(){self.scenes_open^=true;}
+            if tab==1 && ui.button(if width<600. {"Save KF"}else{"Save Keyframes"}).on_hover_text("Export animation only · Roblox KeyframeSequence (.rbxm)").clicked(){self.save_keyframes(ctx);}
             let mode=match self.ed.mode {Mode::Object=>"Object Mode",Mode::Edit=>"Edit Mode",Mode::Sculpt=>"Sculpt Mode"};
             ui.menu_button(RichText::new(format!("{}  {}",ph::CARET_DOUBLE_DOWN,mode)).font(bold(13.)).color(TEXT),|ui|{
                 for (title,command) in [("Object Mode",C::ObjMode),("Edit Mode",C::Tab),("Sculpt Mode",C::Sculpt)] {
