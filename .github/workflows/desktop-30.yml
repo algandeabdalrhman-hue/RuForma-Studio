@@ -1,0 +1,44 @@
+name: Attach RuForma 1.0.30 Windows
+on:
+  push:
+    branches: [app-build-1.0.13]
+    paths: ['.github/workflows/desktop-30.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE: 1175895e46015c4494d5950f5fbca03c79b3dcda
+    steps:
+      - name: Verify build and attach matching Windows archive
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          for attempt in {1..50}; do
+            if gh api "$api/releases/tags/v1.0.30" --silent 2>/dev/null; then break; fi
+            sleep 30
+          done
+          gh api "$api/releases/tags/v1.0.30" | jq -e --arg sha "$SOURCE" '.target_commitish==$sha and (.draft|not)'
+          run="$api/actions/runs/52468096321"
+          gh api "$run" | jq -e --arg sha "$SOURCE" '.conclusion=="success" and .head_sha==$sha'
+          gh api "$run/artifacts" | jq -e '.artifacts[]|select(.name=="RuForma-Windows" and .expired==false)' > win.json
+          gh api "$api/actions/artifacts/$(jq -r .id win.json)/zip" > RuForma-Studio-Windows-x64.zip
+          echo "$(jq -r '.digest|split(":")[1]' win.json)  RuForma-Studio-Windows-x64.zip" | sha256sum -c -
+          unzip -tq RuForma-Studio-Windows-x64.zip
+          unzip -Z1 RuForma-Studio-Windows-x64.zip | grep -Fx 'RuForma-Studio.exe'
+          gh release upload v1.0.30 RuForma-Studio-Windows-x64.zip
+          gh release view v1.0.30 --json body --jq .body > notes.md
+          cat >>notes.md <<'NOTES'
+
+          **New project templates** · R6 Noob and R15 Dummy have their own 3D cards below Empty Baseplate and Start with Dummy. Choose a rig, select your scripting language and open Animate to pose the linked parts. Both templates work with Default and Unreal lighting.
+
+          [Model credits and licenses](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.30/assets/rigs/CREDITS.md)
+
+          **Windows x64** · Extract the Windows ZIP and run RuForma-Studio.exe.
+          NOTES
+          gh release edit v1.0.30 --notes-file notes.md
