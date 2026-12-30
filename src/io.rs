@@ -81,7 +81,7 @@ pub fn export(s: &Scene, path: &Path, f: Fmt, op: &ExportOpts) -> Res<String> {
     let tris: usize = it.iter().map(|i| i.m.tri_count()).sum();
     let mut note = format!("{n} object{}, {tris} triangles", if n == 1 { "" } else { "s" });
     match f {
-        Fmt::Glb => std::fs::write(path, glb(s, &it, &lamps, op.scale)?).map_err(es)?,
+        Fmt::Glb => std::fs::write(path, glb(s, &it, &lamps, op.scale, s.car.is_some())?).map_err(es)?,
         Fmt::Stl => std::fs::write(path, stl(&it, op.scale)).map_err(es)?,
         Fmt::Obj => obj(&it, op.scale, path)?,
         Fmt::Fbx => std::fs::write(path, fbx(&it, op.scale)).map_err(es)?,
@@ -105,7 +105,7 @@ pub fn export(s: &Scene, path: &Path, f: Fmt, op: &ExportOpts) -> Res<String> {
 
 // ------------------------------------------------------------------ GLB
 
-fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32) -> Res<Vec<u8>> {
+fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32, split_for_roblox: bool) -> Res<Vec<u8>> {
     use serde_json::json;
     let mut bin: Vec<u8> = vec![];
     let (mut views, mut acc, mut meshes, mut nodes, mut mats, mut imgs, mut texs) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
@@ -152,7 +152,7 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32) -> Res<Vec<u8>> {
             }
             if idx.is_empty() { continue; }
             // Roblox takes no mesh of more than 20,000 triangles, so a big skin on a car goes in pieces that meet exactly.
-            let whole = sc.car.is_none() || idx.len() <= MOST * 3;
+            let whole = !split_for_roblox || idx.len() <= MOST * 3;
             for (piece, idx) in if whole { vec![idx] } else { idx.chunks(MOST * 3).map(<[u32]>::to_vec).collect() }.into_iter().enumerate() {
             let (p, n, u, idx, lo, hi) = if whole { (std::mem::take(&mut p), std::mem::take(&mut n), std::mem::take(&mut u), idx, lo, hi) } else {
                 let mut new: HashMap<u32, u32> = HashMap::new();
@@ -1078,7 +1078,34 @@ pub fn imo_glb(sc:&Scene)->Res<Vec<u8>>{
     let list=items(sc,&ExportOpts::default());
     if list.is_empty(){return Err("No visible geometry to send".into());}
     let lamps:Vec<_>=sc.objects.iter().filter(|o|o.visible&&o.lamp.is_some()).collect();
-    glb(sc,&list,&lamps,1.)
+    glb(sc,&list,&lamps,1.,true)
+}
+
+#[test]
+fn studio_imo_large_mesh_preserves_triangles_and_material() {
+    let mut scene = Scene::default();
+    let mesh = build(Prim::UvSphere, &PrimOpts { seg: 128, rings: 96, ..Prim::UvSphere.defaults() });
+    let total = mesh.tri_count();
+    assert!(total > 20_000);
+    let mut o = Object::new("Paint", mesh);
+    o.mats[0].color = [1., 0., 0., 1.];
+    o.pos = Vec3::new(3., 4., 5.);
+    scene.objects.push(o);
+    let bytes = imo_glb(&scene).unwrap();
+    let (doc, _, _) = gltf::import_slice(&bytes).unwrap();
+    let root = doc.scenes().next().unwrap().nodes().next().unwrap();
+    assert_eq!(root.transform().decomposed().0, [3., 5., -4.]);
+    assert!(root.children().count() > 0);
+    let mut sent = 0;
+    for mesh in doc.meshes() {
+        for p in mesh.primitives() {
+            let n = p.indices().unwrap().count() / 3;
+            assert!(n > 0 && n <= 20_000);
+            assert_eq!(p.material().pbr_metallic_roughness().base_color_factor(), [1., 0., 0., 1.]);
+            sent += n;
+        }
+    }
+    assert_eq!(sent, total);
 }
 
 pub(crate) fn template_parts(bytes:&[u8])->Res<Vec<Object>>{
