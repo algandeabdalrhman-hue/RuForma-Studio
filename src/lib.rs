@@ -638,7 +638,7 @@ impl App {
         let tools = match self.ed.mode { Mode::Edit => "Mesh", _ => "Object" };
         let mut nav = |ui: &mut Ui| {
             let r = ui.max_rect();
-            let l = [(ph::PLUS, "Add", Sheet::Menu("Add")), (ph::WRENCH, "Tools", Sheet::Menu(tools)), (ph::SLIDERS_HORIZONTAL, "Props", Sheet::Props), (ph::FOLDER_OPEN, "Explorer", Sheet::Explorer), (ph::EYE, "View", Sheet::Menu("View")), (ph::FOLDER_OPEN, "File", Sheet::Menu("File")), (ph::SQUARES_FOUR, "All", Sheet::Menu(ALL))];
+            let l = [(ph::PLUS, "Add", Sheet::Menu("Add")), (ph::WRENCH, "Tools", Sheet::Menu(tools)), (ph::SLIDERS_HORIZONTAL, "Edit", Sheet::Props), (ph::FOLDER_OPEN, "Parts", Sheet::Explorer), (ph::EYE, "View", Sheet::Menu("View")), (ph::FOLDER_OPEN, "File", Sheet::Menu("File")), (ph::SQUARES_FOUR, "All", Sheet::Menu(ALL))];
             let k = l.len() as f32;
             let z = if side { vec2(r.width(), r.height() / k) } else { vec2(r.width() / k, r.height()) };
             for (i, (g, n, s)) in l.into_iter().enumerate() {
@@ -646,6 +646,7 @@ impl App {
                 let p = ui.interact(q, ui.id().with(n), Sense::click());
                 p.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, n));
                 let on = self.sheet == Some(s);
+                block(ui.painter(),q.shrink(1.),if on {PICK} else if p.hovered(){HOVER}else{PANEL},on || p.is_pointer_button_down_on());
                 let col = if on { Color32::WHITE } else { DIM };
                 glyph(ui.painter(), q.center() - vec2(0.0, 9.0), g, 22.0, col);
                 ui.painter().text(q.center() + vec2(0.0, 15.0), Align2::CENTER_CENTER, n, font(11.5), col);
@@ -1153,7 +1154,7 @@ impl App {
                 ui.small("Copy your private MCP link into your AI client. Approve new clients here.");
             });
             ui.add_space(8.);
-            ui.small("For model transfers use Imno in the toolbar.");
+            ui.small("For model transfers use IMO in the toolbar.");
             ui.separator();
             if self.stage==Stage::Editor {
                 ui.label(RichText::new("PROJECT LANGUAGE").font(bold(12.)).color(RED));
@@ -1346,7 +1347,8 @@ impl App {
 
         }
         self.music_window(ctx);
-        if self.donations.open {self.view.stop_pad();self.donations.show(ctx);}
+        if self.donations.open {self.view.stop_pad();}
+        self.donations.show(ctx);
         if let Some(rx)=self.download.take(){
             match rx.try_recv(){
                 Ok(Ok((path,msg)))=>{files::written(&path);self.ed.say(format!("Exported {msg}"));}

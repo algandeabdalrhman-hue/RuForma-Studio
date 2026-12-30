@@ -18,11 +18,11 @@ fn send(mut sc:Scene,code:String)->Job {
                 .timeout(Duration::from_secs(55)).set("Content-Type","model/gltf-binary")
                 .set("Authorization",&format!("Bearer {code}")).send_bytes(&bytes)
                 .map_err(|e|match e {
-                    ureq::Error::Status(403 | 409, _) => "Code expired or already used. Check Imno or copy a new code.",
+                    ureq::Error::Status(403 | 409, _) => "Code expired or already used. Check IMO or copy a new code.",
                     ureq::Error::Status(429, _) => "Too many transfers. Wait a moment and paste the code again.",
-                    _ => "Transfer failed. Check Imno for a delivery before pairing again.",
+                    _ => "Transfer failed. Check IMO for a delivery before pairing again.",
                 })?;
-            Ok(Done{text:"Sent. Return to Imno → MCP → RuForma to review your meshes.".into(),image:None,what:Made::Text})
+            Ok(Done{text:"Sent. Return to IMO → MCP → RuForma to review your meshes.".into(),image:None,what:Made::Text})
         })();
         let _=tx.send(result);
     });
@@ -60,13 +60,13 @@ impl Link {
     }
 
     pub fn ai(&mut self,sc:&Scene)->Result<Out,String>{
-        if !self.allow || self.paired.is_empty() || self.job.is_some(){return Err("Pair via Imno and enable Allow AI for this transfer in RuForma first.".into());}
+        if !self.allow || self.paired.is_empty() || self.job.is_some(){return Err("Pair via IMO and enable Allow AI for this transfer in RuForma first.".into());}
         self.allow=false;
         Ok(Out::Later(send(sc.clone(),std::mem::take(&mut self.paired))))
     }
     pub fn ui(&mut self,ui:&mut egui::Ui,sc:&Scene){
         ui.set_max_width(320.);
-        ui.strong("Send to Imno Studio");
+        ui.strong("Send to IMO Studio");
 
         if let Some(job)=&self.job {
             match job.try_recv(){
@@ -76,16 +76,16 @@ impl Link {
             }
         }
         if self.paired.is_empty(){
-            ui.label("Copy your code in Imno Studio → MCP → RuForma. No password needed.");
+            ui.label("Copy your code in IMO Studio → MCP → RuForma. No password needed.");
             #[cfg(target_os="android")]
             ui.horizontal(|ui| {
-                if ui.button("Paste Imno code").clicked() { crate::mobile::ask("pastePair".into()); }
+                if ui.button("Paste IMO code").clicked() { crate::mobile::ask("pastePair".into()); }
                 if ui.button("Type code").clicked() { crate::mobile::ask("pairCode".into()); }
             });
             #[cfg(not(target_os="android"))]
             {
                 let input = ui.add(egui::TextEdit::singleline(&mut self.code)
-                    .hint_text("Paste Imno code").char_limit(64));
+                    .hint_text("Paste IMO code").char_limit(64));
                 if input.changed() {
                     self.info.clear();
                     if self.code.trim().len() >= 32 {
@@ -96,9 +96,9 @@ impl Link {
                 ui.small("One private code per model · 15 minutes");
             }
         }else{
-            ui.label("Send visible meshes, textures and animation to this Imno code? The relay stores up to 16 MiB temporarily.");
+            ui.label("Send visible meshes, textures and animation to this IMO code? The relay stores up to 16 MiB temporarily.");
             ui.checkbox(&mut self.allow,"Allow AI to send once");
-            if ui.button("Send to Imno").clicked(){
+            if ui.button("Send to IMO").clicked(){
                 self.job=Some(send(sc.clone(),std::mem::take(&mut self.paired)));self.allow=false;self.info="Sending…".into();
             }
             if ui.button("Clear code").clicked(){self.paired.clear();self.allow=false;self.info.clear();}

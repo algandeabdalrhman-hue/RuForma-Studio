@@ -4,14 +4,14 @@ use super::*;
 enum Item { Cmd(C, &'static str), Sep }
 use Item::{Cmd, Sep};
 
-const TABS: [&str; 5] = ["Building", "Animate", "Texturix", "Importing", "Organizing"];
+const TABS: [&str; 5] = ["Build", "Animate", "Materials", "Import", "Organize"];
 
 impl App {
     pub(crate) fn ribbon(&mut self, ctx: &Context, act: &mut Option<C>) {
         let flat = |x: i8| egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(x, 0));
         let short = ctx.screen_rect().height() < 480.0;
         let width = ctx.screen_rect().width();
-        let compact = width < 720.0;
+        let compact = width < 900.0 || is_phone(ctx);
         let id = Id::new("ribbon tab");
         let saved = ctx.data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
         let tab = if self.ed.anim {1} else if saved==1 {0} else {saved.min(4)};
@@ -20,6 +20,66 @@ impl App {
             let (r, s) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
             screens::logo(ui.painter(), self.logo.id(), r.expand(2.0), 1.0, 0.0, Color32::WHITE);
             if s.on_hover_text("Main menu").clicked() { *act = Some(C::Menu); }
+            if compact {
+                ui.spacing_mut().item_spacing.x=3.;
+                ui.spacing_mut().button_padding=vec2(5.,5.);
+                ui.spacing_mut().interact_size=vec2(30.,30.);
+                if width>=540. {
+                    let name=self.ed.path.as_ref().and_then(|p|p.file_stem()).map(|f|f.to_string_lossy().to_string()).unwrap_or_else(||"Untitled".to_owned());
+                    let title=if self.ed.dirty {format!("* {name}")}else{name};
+                    if ui.add_sized([((width-424.)*0.68).clamp(66.,182.),30.], Button::new(RichText::new(title).font(font(12.))).truncate()).on_hover_text("Save project").clicked(){*act=Some(C::Save);}
+                }
+                if width>=315. {
+                    for (g, c, t) in [(ph::ARROW_U_UP_LEFT, C::Undo, "Undo"), (ph::ARROW_U_UP_RIGHT, C::Redo, "Redo")] { if icon(ui, g, false, 30.0, t).clicked() { *act = Some(c); } }
+                }
+                for (label,sheet) in [("Parts",Sheet::Explorer),("Edit",Sheet::Props)] {
+                    let on=self.sheet==Some(sheet);
+                    let (r,response)=ui.allocate_exact_size(vec2(if label=="Parts" {51.}else{44.},31.),Sense::click());
+                    block(ui.painter(),r,if on {PICK}else if response.hovered(){HOVER}else{RAISED},on||response.is_pointer_button_down_on());
+                    ui.painter().text(r.center(),Align2::CENTER_CENTER,label,font(12.),TEXT);
+                    response.widget_info(||WidgetInfo::selected(WidgetType::Button,true,on,label));
+                    if response.clicked(){
+                        if is_phone(ctx) && is_side(ctx) && width>=820. {
+                            self.side=true;
+                            if sheet==Sheet::Explorer {self.panels.explorer_hidden=false;}else{self.panels.props_hidden=false;}
+                        }else{self.sheet=if on {None}else{Some(sheet)};}
+                    }
+                }
+                if width>=430. {ui.menu_button("IMO",|ui|self.imo.ui(ui,&self.ed.scene));}
+                ui.menu_button("More",|ui|{
+                    ui.spacing_mut().interact_size=vec2(120.,if short {26.}else{34.});
+                    if width<430. {ui.menu_button("IMO",|ui|self.imo.ui(ui,&self.ed.scene));}
+                    if ui.button("Donate").clicked(){self.donations.open=true;ui.close_menu();}
+                    if ui.button("Fullscreen").clicked(){self.fullscreen=true;self.sheet=None;ui.close_menu();}
+                    if ui.button("Find command").clicked(){*act=Some(C::Search);ui.close_menu();}
+                                for m in ["File", "Edit", "Add", "View"] { ui.menu_button(m, |ui| self.menu_items(ui, m, act)); }
+            { ui.menu_button("Window", |ui| {
+                if ui.button("Explorer and Properties").clicked() { *act = Some(C::Panel); ui.close_menu(); }
+                if ui.button("UV editor").clicked() { *act = Some(C::UvWin); ui.close_menu(); }
+            });
+            ui.menu_button("Help", |ui| {
+                if ui.button("Keyboard shortcuts").clicked() { *act = Some(C::Keys); ui.close_menu(); }
+                if ui.button("Terms and copyright").clicked() { about::open(ui.ctx()); ui.close_menu(); }
+            });
+            }
+
+            ui.menu_button("Engines",|ui|{
+                for (flag,label) in [(false,"Mesh Code 4.0"),(true,"Voxel Engine 2.5")] {
+                    if ui.selectable_value(&mut self.set.voxel,flag,label).clicked(){self.set.save();ui.close_menu();}
+                }
+                ui.label("Applies to future AI edits");
+            });
+
+                });
+                if width>=630. && icon(ui,ph::HEART,false,31.,"Donate").clicked(){self.donations.open=true;}
+                ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
+                    if ui.available_width()>=92. {
+                        if primary(ui,"Export").clicked(){*act=Some(C::Export);}
+                    }else if icon(ui,ph::DOWNLOAD_SIMPLE,false,30.,"Export").clicked(){*act=Some(C::Export);}
+                    if ui.available_width()>42. && icon(ui,ph::CORNERS_OUT,false,31.,"Fullscreen").clicked(){self.fullscreen=true;self.sheet=None;}
+                });
+                return;
+            }
             { let w = &mut ui.visuals_mut().widgets; for w in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] { w.bg_stroke = Stroke::NONE; } w.inactive.weak_bg_fill = Color32::TRANSPARENT; }
             for m in ["File", "Edit", "Add", "View"] { ui.menu_button(m, |ui| self.menu_items(ui, m, act)); }
             if width >= 580.0 { ui.menu_button("Window", |ui| {
@@ -31,7 +91,7 @@ impl App {
                 if ui.button("Terms and copyright").clicked() { about::open(ui.ctx()); ui.close_menu(); }
             });
             }
-            ui.menu_button("Imno",|ui|self.imo.ui(ui,&self.ed.scene));
+            ui.menu_button("IMO",|ui|self.imo.ui(ui,&self.ed.scene));
             ui.menu_button("Engines",|ui|{
                 for (flag,label) in [(false,"Mesh Code 4.0"),(true,"Voxel Engine 2.5")] {
                     if ui.selectable_value(&mut self.set.voxel,flag,label).clicked(){self.set.save();ui.close_menu();}
@@ -72,7 +132,7 @@ impl App {
         }));
 
         TopBottomPanel::top("tabs row").exact_height(if short { 32.0 } else { 38.0 }).frame(flat(8)).show_separator_line(false).show(ctx, |ui| ui.horizontal_centered(|ui| {
-            for (g, c, t) in [(ph::ARROW_U_UP_LEFT, C::Undo, "Undo"), (ph::ARROW_U_UP_RIGHT, C::Redo, "Redo")] { if icon(ui, g, false, 30.0, t).clicked() { *act = Some(c); } }
+            if !compact { for (g, c, t) in [(ph::ARROW_U_UP_LEFT, C::Undo, "Undo"), (ph::ARROW_U_UP_RIGHT, C::Redo, "Redo")] { if icon(ui, g, false, 30.0, t).clicked() { *act = Some(c); } } }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button(if self.view.orbit_mode { "Orbit" } else { "Look" }, |ui| {
                     ui.label("Camera");
@@ -92,9 +152,9 @@ impl App {
                     ScrollArea::horizontal().id_salt("tabs scroll").scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         for (i, n) in TABS.iter().enumerate() {
-                            let (r, s) = ui.allocate_exact_size(vec2(98.0, if short { 30.0 } else { 34.0 }), Sense::click());
+                            let (r, s) = ui.allocate_exact_size(vec2(if compact {82.}else{98.}, if short { 30.0 } else { 34.0 }), Sense::click());
                             let on = i == tab;
-                            if s.hovered() {ui.painter().rect_filled(r,4.,HOVER);} if on { ui.painter().rect_filled(r, 4.0, PICK); glass(ui.painter(),r); ui.painter().hline(r.x_range(), r.bottom() - 1.0, Stroke::new(3.0, RED)); }
+                            block(ui.painter(),r.shrink(1.),if on {PICK} else if s.hovered(){HOVER}else{PANEL}, on || s.is_pointer_button_down_on()); if on { ui.painter().hline(r.x_range(), r.bottom() - 1.0, Stroke::new(3.0, RED)); }
                             ui.painter().text(r.center(), Align2::CENTER_CENTER, n, font(13.5), if on || s.hovered() { Color32::WHITE } else { DIM });
                             s.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, on, *n));
                             if s.clicked() { self.pick_tab(i); ctx.data_mut(|d| d.insert_temp(id, i)); }
@@ -150,8 +210,8 @@ impl App {
                     };
                     let w=34.0+ui.painter().layout_no_wrap(name.into(),font(12.5),TEXT).size().x;
                     let (r,s)=ui.allocate_exact_size(vec2(w,h-2.),Sense::click());
-                    let fill=if s.is_pointer_button_down_on(){PICK}else if on {Color32::from_rgb(6,92,155)}else if s.hovered(){HOVER}else{BG};
-                    ui.painter().rect_filled(r.shrink(1.),5.,fill);
+                    let fill=if s.is_pointer_button_down_on(){PICK}else if on {PICK}else if s.hovered(){HOVER}else{RAISED};
+                    block(ui.painter(),r.shrink(1.),fill,on || s.is_pointer_button_down_on());
                     glyph(ui.painter(),r.left_center()+vec2(14.,0.),glyph_,17.,if on {TEXT}else{RED});
                     ui.painter().text(r.left_center()+vec2(26.,0.),Align2::LEFT_CENTER,name,font(12.5),TEXT);
                     s.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));

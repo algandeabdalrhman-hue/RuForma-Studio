@@ -101,13 +101,11 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
     let r = ui.max_rect();
     let p = ui.painter().clone();
     p.rect_filled(r, 0.0, BG);
-    // Viewport grid behind a centered start panel.
-    for i in -24..=24 {
-        let d=i as f32*38.;
-        let mid=r.center();
-        let line=Stroke::new(1.,Color32::from_gray(30));
-        p.line_segment([mid+vec2(d-900.,-450.),mid+vec2(d+900.,450.)],line);
-        p.line_segment([mid+vec2(d-900.,450.),mid+vec2(d+900.,-450.)],line);
+    for i in 0..=(r.width()/32.) as i32 {
+        for j in 0..=(r.height()/32.) as i32 {
+            let tile=Rect::from_min_size(r.min+vec2(i as f32*32.,j as f32*32.),Vec2::splat(31.));
+            p.rect_filled(tile,0.,Color32::from_gray(12+((i*7+j*13+i*j)%4) as u8*2));
+        }
     }
     let narrow = r.width() < 520.0;
     let low = r.height() < 480.0;
@@ -121,9 +119,9 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
     let width = (r.width() - 2.0 * pad).min(1050.0);
     let x = r.center().x - width * 0.5;
     let top = r.top() + if low {26.} else {34.};
-    let red = Color32::from_rgb(41, 194, 255);
+    let red = HOT;
     let header = Rect::from_min_size(r.min, vec2(r.width(), 2.*(top-r.top())));
-    p.rect_filled(header, 0.0, Color32::from_rgb(5,9,14));
+    p.rect_filled(header, 0.0, PANEL);
     p.line_segment([header.left_bottom(),header.right_bottom()],Stroke::new(2.,RED));
     logo(&p, tex, Rect::from_center_size(pos2(x+20.0,top),Vec2::splat(40.0)),1.0,0.0,TEXT);
     let labels = width > if crate::files::MOBILE { 850.0 } else { 950.0 };
@@ -136,7 +134,7 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
     for (i,(icon,title,action)) in actions.into_iter().take(n).enumerate() {
         let b = Rect::from_min_size(pos2(x+width-stride*(n-i) as f32,top-20.0),vec2(stride-3.0,40.0));
         let q = button(ui,b,title).on_hover_text(title);
-        if q.hovered() || i==0 || title=="Donate" { p.rect_filled(b,7.0,if i==0 || title=="Donate" {Color32::from_rgb(0,101,177)} else {HOVER}); }
+        block(&p,b,if q.hovered(){HOVER}else if i==0 || title=="Donate" {PICK}else{RAISED},q.is_pointer_button_down_on());
         glyph(&p, if labels { b.left_center()+vec2(16.0,0.0) } else {b.center()},icon,19.0,TEXT);
         if labels { p.text(b.left_center()+vec2(31.0,0.0),Align2::LEFT_CENTER,title,font(12.0),TEXT); }
         if q.clicked() { out=Some(action); }
@@ -144,8 +142,8 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
     let bottom = r.bottom()-if low {56.0} else {72.0};
     let columns = width>510.;
     let panel=Rect::from_min_max(pos2(x-8.,header.bottom()+7.),pos2(x+width+8.,bottom-5.));
-    p.rect_filled(panel,8.,Color32::from_rgb(7,13,21));
-    p.rect_stroke(panel,8.,Stroke::new(1.,LINE),StrokeKind::Inside);
+    p.rect_filled(panel,0.,PANEL);
+    p.rect_stroke(panel,0.,Stroke::new(1.,LINE),StrokeKind::Inside);
     let body_w = if columns { width*0.52 } else { width.min(740.0) };
     let left = if columns {x} else {r.center().x-body_w*0.5};
     let h = (bottom-header.bottom()).max(60.0);
@@ -171,8 +169,8 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
         (Start::R6,"R6 · Noob"),(Start::R15,"R15 · Dummy")].into_iter().enumerate() {
         let b=Rect::from_min_size(pos2(left+(i%2) as f32*(cw+12.),y+(i/2) as f32*(row_h+6.)),vec2(cw,row_h));
         let q = button(ui,b,title);
-        let accent = if i==0 {red} else {Color32::from_rgb(76,217,255)};
-        p.rect_filled(b,5.,if q.hovered(){HOVER}else{Color32::from_rgb(13,24,36)});
+        let accent = if i==0 {red} else {DIM};
+        block(&p,b,if q.hovered(){HOVER}else{RAISED},q.is_pointer_button_down_on());
         if q.hovered(){glass(&p,b);}
         let clip=p.with_clip_rect(b.shrink(2.));
         let label_h=if row_h<62.{17.}else{24.};
@@ -232,8 +230,8 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
     }
     p.rect_filled(Rect::from_min_max(pos2(r.left(),bottom),r.max),0.0,Color32::from_rgb(6,6,7));
     let apps: [(&str,&str,&[u8]);2] = [
-        ("Imno Studio","https://github.com/imnotnathan99-dev/IMO-Studio",include_bytes!("../assets/studio.webp")),
-        ("Imno","https://discord.gg/RjJZKQFVKd",include_bytes!("../assets/imo.webp"))
+        ("IMO Studio","https://github.com/imnotnathan99-dev/IMO-Studio",include_bytes!("../assets/studio.webp")),
+        ("IMO","https://discord.gg/RjJZKQFVKd",include_bytes!("../assets/imo.webp"))
     ];
     let span=width.min(336.0);
     for (i,(title,url,bytes)) in apps.into_iter().enumerate() {

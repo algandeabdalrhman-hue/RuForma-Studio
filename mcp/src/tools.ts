@@ -196,7 +196,7 @@ const none = { type: "object", properties: {}, additionalProperties: false };
 const nameOf = (d: string) => str(d);
 
 export const TOOLS = [
-  {name:"send_to_imo",title:"Send model to Imno",description:"Send visible geometry, textures and clips once to the user-paired Imno inbox. Requires explicit in-app permission. Never request passwords or codes.",inputSchema:{type:"object",properties:{},additionalProperties:false},annotations:{readOnlyHint:false,openWorldHint:true}},
+  {name:"send_to_imo",title:"Send model to IMO",description:"Send visible geometry, textures and clips once to the user-paired IMO inbox. Requires explicit in-app permission. Never request passwords or codes.",inputSchema:{type:"object",properties:{},additionalProperties:false},annotations:{readOnlyHint:false,openWorldHint:true}},
   {
     "name": "scenes",
     "title": "Camera scenes",

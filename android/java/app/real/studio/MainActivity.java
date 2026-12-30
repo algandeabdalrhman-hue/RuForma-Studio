@@ -210,12 +210,12 @@ public final class MainActivity extends Activity {
             CharSequence value = clip != null && clip.getItemCount() > 0 ? clip.getItemAt(0).getText() : null;
             String code = value == null ? "" : value.toString().trim();
             if (!code.matches("[0-9a-fA-F]{32}")) {
-                say("Copy a code from Imno Studio first.");
+                say("Copy a code from IMO Studio first.");
                 return;
             }
             screen.send(() -> Core.pairCode(code));
             if (pairing != null) pairing.dismiss();
-            say("Code loaded. Choose Send to Imno.");
+            say("Code loaded. Choose Send to IMO.");
         } catch (SecurityException e) { say("Clipboard unavailable. Enter the code manually."); }
     }
     private void showPairCode() {
@@ -230,7 +230,7 @@ public final class MainActivity extends Activity {
         field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
-                .setTitle("Pair with Imno Studio").setView(field)
+                .setTitle("Pair with IMO Studio").setView(field)
                 .setNegativeButton("Cancel", null).setNeutralButton("Paste", null)
                 .setPositiveButton("Use code", null).create();
         pairing = dialog;
@@ -247,7 +247,7 @@ public final class MainActivity extends Activity {
             }
             screen.send(() -> Core.pairCode(code));
             dialog.dismiss();
-            say("Code loaded. Choose Send to Imno.");
+            say("Code loaded. Choose Send to IMO.");
         });
         field.setOnEditorActionListener((v, action, event) -> {
             if (action != EditorInfo.IME_ACTION_DONE) return false;

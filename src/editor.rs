@@ -1079,11 +1079,12 @@ mod t {
         let mut e = ed();
         let size = Vec2::new(800., 600.);
         e.sel.clear();
-        e.click_object(size * 0.5, size, false);
+        let cube = e.cam.project(Vec3::ZERO, size).unwrap();
+        e.click_object(cube, size, false);
         assert_eq!(e.sel.len(), 1);
         e.set_mode(Mode::Edit);
         e.set_smode(SelMode::Face);
-        e.click_edit(size * 0.5, size, false, false);
+        e.click_edit(cube, size, false, false);
         assert_eq!(e.esel.faces().len(), 1);
         e.set_smode(SelMode::Vert);
         assert_eq!(e.esel.verts().len(), 4);
