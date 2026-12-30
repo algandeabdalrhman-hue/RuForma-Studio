@@ -471,6 +471,7 @@ mod t {
         let count=s.get(id).unwrap().skin.as_ref().unwrap().bones.len();
         act(&mut s, id, &Act { kind:"Walk", from:0., to:2., times:None, amount:1., distance:4., dir:Vec3::ZERO }).unwrap();
         let bytes=crate::io::imo_glb(&s).unwrap();
+        if let Some(path)=std::env::var_os("RUFORMA_TEST_GLB") { std::fs::write(path,&bytes).unwrap(); }
         let objects=crate::io::template_parts(&bytes).unwrap();
         let body=objects.iter().find(|o|o.skin.is_some()).unwrap();
         let skin=body.skin.as_ref().unwrap();

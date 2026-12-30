@@ -39,16 +39,16 @@ impl App {
                     ui.painter().text(r.center(),Align2::CENTER_CENTER,label,font(12.),TEXT);
                     response.widget_info(||WidgetInfo::selected(WidgetType::Button,true,on,label));
                     if response.clicked(){
-                        if is_phone(ctx) && is_side(ctx) && width>=820. {
+                        if use_docks(is_phone(ctx),is_side(ctx),width) {
                             self.side=true;
                             if sheet==Sheet::Explorer {self.panels.explorer_hidden=false;}else{self.panels.props_hidden=false;}
                         }else{self.sheet=if on {None}else{Some(sheet)};}
                     }
                 }
-                if width>=430. {ui.menu_button("IMO",|ui|self.imo.ui(ui,&self.ed.scene));}
+                if width>=430. && ui.button("IMO").clicked(){self.imo.open=true;}
                 ui.menu_button("More",|ui|{
                     ui.spacing_mut().interact_size=vec2(120.,if short {26.}else{34.});
-                    if width<430. {ui.menu_button("IMO",|ui|self.imo.ui(ui,&self.ed.scene));}
+                    if width<430. && ui.button("IMO").clicked(){self.imo.open=true;ui.close_menu();}
                     if ui.button("Donate").clicked(){self.donations.open=true;ui.close_menu();}
                     if ui.button("Fullscreen").clicked(){self.fullscreen=true;self.sheet=None;ui.close_menu();}
                     if ui.button("Find command").clicked(){*act=Some(C::Search);ui.close_menu();}

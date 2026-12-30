@@ -167,6 +167,17 @@ struct App {
 /// Set by the phone shells, which know the real size of the screen.
 pub(crate) static PHONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn known() -> bool { PHONE.load(std::sync::atomic::Ordering::Relaxed) }
+fn use_docks(phone: bool, side: bool, width: f32) -> bool {
+    if phone { side && width >= 820. } else { width >= 900. }
+}
+#[test]
+fn studio_compact_panels() {
+    for w in [320., 390., 700., 768., 819., 820., 899., 900., 1200.] {
+        assert_eq!(use_docks(false, false, w), w >= 900.);
+        assert_eq!(use_docks(true, true, w), w >= 820.);
+        assert!(!use_docks(true, false, w));
+    }
+}
 fn is_phone(ctx: &Context) -> bool { let s = ctx.screen_rect().size(); known() || s.x < 700.0 || is_side(ctx) }
 /// A phone on its side. The height is less still while the keyboard is up.
 fn is_side(ctx: &Context) -> bool { let s = ctx.screen_rect().size(); if known() { return s.x > s.y; } s.y < 480.0 && s.x < 980.0 && s.x > s.y && s.x > 480.0 }
@@ -274,6 +285,7 @@ impl App {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     fn back(&mut self) -> bool {
         if self.donations.open {self.donations.open=false;return true;}
+        if self.imo.open {self.imo.open=false;return true;}
         if std::mem::take(&mut self.music_open) || std::mem::take(&mut self.fullscreen) { return true; }
         if self.stage != Stage::Editor { return false; }
         if self.ask.is_some() { self.ask = None; }
@@ -506,10 +518,15 @@ impl App {
         let full=self.fullscreen;
         self.view.no_stick = phone && if side { typing } else { self.sheet.is_some() };
         self.view.touch = MOBILE || phone || ctx.input(|i| i.any_touches());
-        let small = ctx.screen_rect().width() < 900.0;
         // A phone on its side gets the computer's layout; upright keeps its bottom bars.
         if !full && !(side && typing) { self.ribbon(ctx, &mut act); }
-        if !full { if phone && (!side || ctx.screen_rect().width() < 820.0) { self.phone_bars(ctx, &mut act); } else if !phone { self.status(ctx); } }
+        let dock_layout=use_docks(phone,side,ctx.screen_rect().width());
+        if !full {
+            if dock_layout { self.sheet=None; }
+            if phone && !dock_layout {self.phone_bars(ctx,&mut act);}
+            else if !phone {self.status(ctx);}
+            if !dock_layout {self.compact_sheet(ctx,&mut act);}
+        }
         let was_playing=self.ed.anim&&self.ed.play;
         self.ed.tick_anim(ctx.input(|i| i.stable_dt).min(0.1) * 2f32.powi(self.time.rate));
         if !(self.ed.anim && self.ed.play) && !std::mem::take(&mut self.ed.going).is_empty() { self.sound.hush(); }
@@ -517,7 +534,7 @@ impl App {
         if !full && self.ed.anim && (!phone || side || self.sheet.is_none()) && !(side && typing) { self.time.show(ctx, &mut self.ed, phone); }
         let edge = |m: Margin| egui::Frame::new().fill(PANEL).inner_margin(m);
         let wide = !phone || side;
-        let docks = !full && self.side && wide && (!phone || ctx.screen_rect().width() >= 820.0) && (phone || !small);
+        let docks = !full && self.side && dock_layout;
         if docks && self.panels.explorer_hidden {
             SidePanel::right("restore explorer").exact_width(39.).resizable(false).frame(edge(Margin::same(2))).show(ctx,|ui|{
                 if icon(ui,ph::FOLDER_OPEN,false,34.,"Restore Explorer").clicked(){self.panels.explorer_hidden=false;}
@@ -662,6 +679,10 @@ impl App {
             TopBottomPanel::bottom("nav").exact_height(62.0).frame(bar(0)).show(ctx, |ui| nav(ui));
             TopBottomPanel::bottom("tools").exact_height(58.0).frame(bar(4)).show(ctx, |ui| if let Some(c) = self.view.rail(ui, &mut self.ed, true, false) { *act = Some(c); });
         }
+    }
+    fn compact_sheet(&mut self,ctx:&Context,act:&mut Option<C>) {
+        let bar = |x: i8| egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(x, 0));
+        let side=is_side(ctx);
         if let Some(s) = self.sheet {
             let k = ease(since(ctx, Id::new("sheet")) / 0.2).max(0.05);
             let mut body = |ui: &mut Ui| match s {
@@ -1349,6 +1370,10 @@ impl App {
         self.music_window(ctx);
         if self.donations.open {self.view.stop_pad();}
         self.donations.show(ctx);
+        if self.imo.open {
+            self.view.stop_pad();
+            self.imo.panel(ctx,&self.ed.scene);
+        }
         if let Some(rx)=self.download.take(){
             match rx.try_recv(){
                 Ok(Ok((path,msg)))=>{files::written(&path);self.ed.say(format!("Exported {msg}"));}

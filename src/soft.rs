@@ -330,6 +330,8 @@ mod t {
     fn draws_what_is_there() {
         use crate::{editor::Editor, scene::*};
         let mut s = crate::starter(crate::Start::Cube);
+        // The default angled camera can see the baseplate at the top of the frame.
+        s.sky.base = false;
         s.objects[0].mats = vec![Material { color: [1.0, 0.1, 0.1, 1.0], ..Default::default() }];
         let mut e = Editor::new(s);
         e.frame_all();

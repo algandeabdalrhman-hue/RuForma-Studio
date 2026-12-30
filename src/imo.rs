@@ -3,6 +3,7 @@ use std::{sync::mpsc::{channel,Receiver},time::Duration};
 type Job=Receiver<Result<Done,String>>;
 #[derive(Default)]
 pub struct Link {
+    pub open:bool,
     #[cfg(not(target_os="android"))]
     code:String,
     paired:String, allow:bool, info:String, job:Option<Job>,
@@ -64,8 +65,21 @@ impl Link {
         self.allow=false;
         Ok(Out::Later(send(sc.clone(),std::mem::take(&mut self.paired))))
     }
+    pub fn panel(&mut self,ctx:&egui::Context,scene:&Scene) {
+        let size=ctx.screen_rect().size();
+        let result=egui::Modal::new(egui::Id::new("pair IMO")).show(ctx,|ui|{
+            ui.set_width((size.x-48.).clamp(195.,320.));
+            ui.spacing_mut().interact_size.y=36.;
+            egui::ScrollArea::vertical().max_height((size.y-94.).max(80.)).show(ui,|ui|{
+                self.ui(ui,scene);
+            });
+            ui.separator();
+            if ui.add_sized([ui.available_width(),36.],egui::Button::new("Close")).clicked(){self.open=false;}
+        });
+        if result.should_close(){self.open=false;}
+    }
     pub fn ui(&mut self,ui:&mut egui::Ui,sc:&Scene){
-        ui.set_max_width(320.);
+        ui.set_max_width((ui.ctx().screen_rect().width()-48.).clamp(195.,320.));
         ui.strong("Send to IMO Studio");
 
         if let Some(job)=&self.job {
@@ -78,7 +92,7 @@ impl Link {
         if self.paired.is_empty(){
             ui.label("Copy your code in IMO Studio → MCP → RuForma. No password needed.");
             #[cfg(target_os="android")]
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("Paste IMO code").clicked() { crate::mobile::ask("pastePair".into()); }
                 if ui.button("Type code").clicked() { crate::mobile::ask("pairCode".into()); }
             });
