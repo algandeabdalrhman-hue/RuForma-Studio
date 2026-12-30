@@ -1,0 +1,49 @@
+name: Publish studio download site
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['site/**']
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: studio-pages
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.pages.outputs.enabled }}
+    steps:
+      - id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type | grep -qx workflow; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Select GitHub Actions under Settings → Pages and run this workflow to publish." >> "$GITHUB_STEP_SUMMARY"
+          fi
+  deploy:
+    needs: check
+    if: needs.check.outputs.enabled == 'true' && github.ref == 'refs/heads/main'
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Package only the public site
+        run: |
+          mkdir -p public/img
+          cp site/index.html site/donate.html site/studio.css public/
+          cp site/img/logo.png site/img/icon.png public/img/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - uses: actions/deploy-pages@v4
+        id: publish

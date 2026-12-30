@@ -1,67 +1,52 @@
 <p align="center">
-  <img src="docs/mesh-code-4.webp" width="300" alt="RuForma Studio — white F with the red crab mascot, Mesh Code 4.0">
+  <img src="docs/brand/cover.webp" width="100%" alt="RuForma Studio · 1.0.36 · Model, rig and animate in 3D.">
 </p>
 
 <p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/actions/runs/52221384658/artifacts/18022316371"><img src="docs/download-windows.svg" width="368" alt="Download for Windows — x64   /   v1.0.13   /   ZIP"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.36/RuForma-Studio-Standalone.apk"><img src="docs/brand/android.png" alt="Download RuForma Studio for Android (ARM64 + ARM32)" width="230"></a>
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.36/RuForma-Studio-Windows-x64.zip"><img src="docs/brand/windows.png" alt="Download RuForma Studio for Windows (x64 ZIP)" width="230"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio-Standalone.apk"><img src="docs/download-android.svg" width="220" alt="Android — ARM 32 + 64   /   APK"></a>
-  <img src="docs/download-ios.svg" width="220" alt="iPhone &amp; iPad — In progress">
-</p>
-
-<p align="center">
-  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases"><strong>All releases</strong></a> &nbsp; · &nbsp;
-  <a href="#connect-an-ai-assistant">Connect AI</a> &nbsp; · &nbsp;
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/tag/v1.0.36">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.36/SHA256SUMS.txt">Checksums</a> &nbsp; · &nbsp;
+  <a href="#pair-the-editors">Pair the editors</a> &nbsp; · &nbsp;
+  <a href="#connect-an-ai">Connect an AI</a> &nbsp; · &nbsp;
+  <a href="docs/DONATE.md">Donate</a> &nbsp; · &nbsp;
   <a href="https://discord.gg/RjJZKQFVKd">Discord</a>
 </p>
 
-**Android** downloads the standalone APK. You can keep Real installed.
+**Installing on Android?** The Android button downloads the standalone APK for 32-bit and 64-bit ARM phones. If you use the original RuForma package, [download the original package update](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/download/v1.0.36/RuForma-Studio.apk) to keep using the same project folder. Back up local projects before changing packages.
 
-**Updating RuForma from 1.0.27 or earlier?** Use the in-app updater or [download the original package](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio.apk) to keep your local projects. The standalone app has separate storage.
+**Windows** users can extract the ZIP and run `RuForma-Studio.exe`. iOS is still in development.
 
-**Windows** v1.0.13 requires GitHub sign-in. Download the ZIP before March 28, 2027 and extract it to find the EXE. **iOS** is in progress.
+## From a blank scene to an animated model
 
-# RuForma Studio
+1. Pick an empty scene, a dummy, R6 or R15. You can also choose **Import** to open a GLB.
+2. On a phone, use **Parts** to select objects and **Edit** to change their properties. Swipe across the tool strip for more commands. Use **More** for project options.
+3. Choose **Animate** to work with keyframes. When a GLB has several clips, RuForma imports the first clip.
+4. Save an editable project before exporting. Use **Export → GLB** for meshes, textures, bones, skin weights and motion. For a Roblox animation by itself, use **Save Keyframes**.
 
-RuForma Studio lets you build 3D models on your phone or PC, animate them on a timeline and export them for use in other editors. Work by hand or invite an AI assistant into the same scene through the Model Context Protocol (MCP).
+## Pair the editors
 
-[![Red dragon with ivory horns in the Building workspace, with individual spine parts listed in Explorer](docs/screenshots/dragon.webp)](docs/screenshots/dragon.webp)
+1. Sign in to Roblox in [IMO Studio](https://github.com/imnotnathan99-dev/IMO-Studio). Tap **Pair RuForma** on mobile or open **MCP → RuForma**, then **Create & copy IMO code**.
+2. In [RuForma Studio](https://github.com/imnotnathan99-dev/RuForma-Studio), open **IMO** (under **More** on smaller screens). Choose **Paste IMO code** and **Send to IMO**.
+3. Return to the RuForma tab in IMO. Review the mesh, bone and animation counts, then choose **Insert into Workspace**.
 
-## Start a project on Android
+Each private code accepts one visible scene up to 16 MiB and expires in 15 minutes. No pairing password or donation is required. [Transfer details](https://github.com/imnotnathan99-dev/IMO-Studio/tree/main/tools/ruforma-link)
 
-1. [Install the standalone APK](https://github.com/imnotnathan99-dev/RuForma-Studio/releases/latest/download/RuForma-Studio-Standalone.apk). The same APK supports 32-bit and 64-bit ARM Android devices. Connect to the internet at launch for the version check.
-2. Choose **Empty scene** to start from scratch or **Dummy scene** to try character tools. Pick **Auto** if you're unsure which scripting language to use.
-3. Select a part in **Explorer** and edit it in **Properties**. Use **Texturix** for surfaces and **Animate** for motion.
-4. Save the project to keep editing it. Use **Download** to export a model. Choose **GLB** for detailed meshes or **RBXM** for Roblox Studio.
+## Connect an AI
 
-## Inside the editor
+Open **AI** and choose **Copy link**. Add the private URL to the MCP settings of a compatible assistant, then approve the connection in RuForma. Choose **New link** if the URL is ever shared. To let an assistant send a model, first enter the IMO code and enable **Allow AI to send once**.
 
-### Animation timeline
+[Host your own MCP relay](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.36/mcp) · [Read the app source](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/v1.0.36) · [Report a bug](https://github.com/imnotnathan99-dev/RuForma-Studio/issues)
 
-The T. rex below has separate tracks for the jaw and chest. Move the playhead to inspect a pose, then adjust the keyframes to change the timing of the bite.
+## Support RuForma Studio
 
-[![T. rex animation with the Mandible and Thorax tracks visible on an eight-second timeline](docs/screenshots/rex.webp)](docs/screenshots/rex.webp)
+Open the heart on Home or **More → Donate** on a phone and choose **Generate QRIS**. A pixel heart appears on the device that created the QR when KiPay confirms payment. Donations to IMO Productions are optional.
 
-### Character workspace
+[How donations work](docs/DONATE.md) · [Open KiPay checkout](https://api.kipay.biz.id/pay/qpg_pub_FEyxlND6S9qE_OUKuUDnWAzjoNwi0cfI) · [Get IMO Studio](https://github.com/imnotnathan99-dev/IMO-Studio)
 
-Start with the dummy to try moving and rotating a character. Collapse either side panel when you need more room in the viewport.
+## Credits
 
-[![Orange test dummy framed by Properties and Explorer in the mobile editor](docs/screenshots/dummy.webp)](docs/screenshots/dummy.webp)
-
-## Connect an AI assistant
-
-[![Claude and ChatGPT shown as named orange and teal cubes in the same scene](docs/screenshots/mcp.webp)](docs/screenshots/mcp.webp)
-
-1. Open **AI** and choose the built-in server or [deploy your own Cloudflare Worker](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/app-build-1.0.13/mcp).
-2. Select **Copy link** and add the private URL to your assistant’s MCP settings. Approve the connection in RuForma Studio.
-3. Ask the assistant to inspect the scene before making changes. For example, try this in an empty project.
-
-> Build a red sports car with four separate wheels. Keep it under 20,000 triangles. Check the model for floating parts and holes, then show me the front and side views.
-
-Keep your MCP link private. If you share it accidentally, choose **New link** and reconnect your assistant. If Python fails at startup, ask the assistant to use the native `build` tool.
-
-## Project links
-
-[Report a bug](https://github.com/imnotnathan99-dev/RuForma-Studio/issues) · [Android build source](https://github.com/imnotnathan99-dev/RuForma-Studio/tree/app-build-1.0.13) · [GNU GPL v3](LICENSE)
+[GNU GPL v3](LICENSE) · [Model credits and licenses](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.36/assets/rigs/CREDITS.md) · [Sound credits](https://github.com/imnotnathan99-dev/RuForma-Studio/blob/v1.0.36/assets/SOUNDS.md)
