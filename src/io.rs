@@ -19,11 +19,11 @@ impl Fmt {
     pub fn ext(self) -> &'static str { match self { Fmt::Glb => "glb", Fmt::Fbx => "fbx", Fmt::Obj => "obj", Fmt::Stl => "stl", Fmt::Rbxm => "rbxm", Fmt::Rbxmx => "rbxmx", Fmt::Luau => "luau" } }
     pub fn about(self) -> &'static str {
         match self {
-            Fmt::Glb => "Best for Roblox Studio's 3D importer, web and engines. Keeps materials and textures.",
+            Fmt::Glb => "Keeps meshes, materials, textures, skin weights, bones and timeline animation.",
             Fmt::Fbx => "For Blender, Unity, Unreal and Maya. Keeps materials and names.",
             Fmt::Obj => "Simple geometry with an .mtl file alongside.",
             Fmt::Stl => "For 3D printing. Shape only.",
-            Fmt::Rbxm => "Roblox model you can drag into Studio. Basic shapes become real parts and effects become ParticleEmitters.",
+            Fmt::Rbxm => "Parts and effects for Roblox. Use GLB for skinned meshes and animation.",
             Fmt::Rbxmx => "Same as RBXM, in readable XML.",
             Fmt::Luau => "Code that makes this car drive in Roblox, with springs, steering and doors that open. Bring the GLB into Studio, then put this in a Script inside it.",
         }
@@ -135,10 +135,12 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32, split_for_roblox: boo
             }
             mats.push(j);
         }
+        let pulls=i.o.skin.as_ref().map(|skin|skin.weigh(&i.m));
         let cn = corner_normals(&i.m, i.o.smooth_angle);
         let mut prims = vec![];
         for mi in 0..i.o.mats.len().max(1) {
-            let mut map: HashMap<[u32; 8], u32> = HashMap::new();
+            let mut map: HashMap<([u32; 8],u32), u32> = HashMap::new();
+            let mut source=vec![];
             let (mut p, mut n, mut u, mut idx) = (vec![], vec![], vec![], vec![]);
             let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
             for (fi, f) in i.m.faces.iter().enumerate() {
@@ -147,17 +149,18 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32, split_for_roblox: boo
                     let (a, b, w) = (up(i.m.pos[f.v[c] as usize]), up(cn[fi][c]), f.uv[c]);
                     let key = [a.x, a.y, a.z, b.x, b.y, b.z, w.x, w.y].map(f32::to_bits);
                     let next = map.len() as u32;
-                    idx.push(*map.entry(key).or_insert_with(|| { p.extend(a.to_array()); n.extend(b.to_array()); u.extend([w.x, 1.0 - w.y]); lo = lo.min(a); hi = hi.max(a); next }));
+                    idx.push(*map.entry((key,if pulls.is_some(){f.v[c]}else{0})).or_insert_with(|| { source.push(f.v[c]); p.extend(a.to_array()); n.extend(b.to_array()); u.extend([w.x, 1.0 - w.y]); lo = lo.min(a); hi = hi.max(a); next }));
                 } }
             }
             if idx.is_empty() { continue; }
             // Roblox takes no mesh of more than 20,000 triangles, so a big skin on a car goes in pieces that meet exactly.
             let whole = !split_for_roblox || idx.len() <= MOST * 3;
             for (piece, idx) in if whole { vec![idx] } else { idx.chunks(MOST * 3).map(<[u32]>::to_vec).collect() }.into_iter().enumerate() {
+            let mut remap=Vec::new();
             let (p, n, u, idx, lo, hi) = if whole { (std::mem::take(&mut p), std::mem::take(&mut n), std::mem::take(&mut u), idx, lo, hi) } else {
                 let mut new: HashMap<u32, u32> = HashMap::new();
                 let (mut a, mut b, mut c, mut lo, mut hi) = (vec![], vec![], vec![], Vec3::MAX, Vec3::MIN);
-                let idx = idx.iter().map(|i| { let next = new.len() as u32; *new.entry(*i).or_insert_with(|| { let i = *i as usize; let q = Vec3::from_slice(&p[i * 3..]); (lo, hi) = (lo.min(q), hi.max(q)); a.extend(q.to_array()); b.extend_from_slice(&n[i * 3..i * 3 + 3]); c.extend_from_slice(&u[i * 2..i * 2 + 2]); next }) }).collect::<Vec<u32>>();
+                let idx = idx.iter().map(|i| { let next = new.len() as u32; *new.entry(*i).or_insert_with(|| { let i = *i as usize; remap.push(source[i]); let q = Vec3::from_slice(&p[i * 3..]); (lo, hi) = (lo.min(q), hi.max(q)); a.extend(q.to_array()); b.extend_from_slice(&n[i * 3..i * 3 + 3]); c.extend_from_slice(&u[i * 2..i * 2 + 2]); next }) }).collect::<Vec<u32>>();
                 (a, b, c, idx, lo, hi)
             };
             let by = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
@@ -170,6 +173,15 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32, split_for_roblox: boo
             acc.push(json!({"bufferView":vu,"componentType":5126,"count":cnt,"type":"VEC2"}));
             acc.push(json!({"bufferView":vi,"componentType":5125,"count":idx.len(),"type":"SCALAR"}));
             let mut pr = json!({"attributes":{"POSITION":b,"NORMAL":b+1,"TEXCOORD_0":b+2},"indices":b+3});
+            if let Some(pulls)=&pulls{
+                let ids=if whole{&source}else{&remap};
+                let joints:Vec<u8>=ids.iter().flat_map(|&v|pulls[v as usize].0).flat_map(u16::to_le_bytes).collect();
+                let weights:Vec<u8>=ids.iter().flat_map(|&v|pulls[v as usize].1).flat_map(f32::to_le_bytes).collect();
+                for (attr,ty,data) in [("JOINTS_0",5123,joints),("WEIGHTS_0",5126,weights)]{
+                    pr["attributes"][attr]=json!(acc.len());
+                    acc.push(json!({"bufferView":view(&mut bin,&data,Some(34962)),"componentType":ty,"count":cnt,"type":"VEC4"}));
+                }
+            }
             if !i.o.mats.is_empty() { pr["material"] = json!(base + mi); }
             if piece == 0 { prims.push(pr); } else { extra.push((nodes.len(), format!("{} piece {}", i.o.name, piece + 1), pr)); }
             }
@@ -189,11 +201,49 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32, split_for_roblox: boo
         nodes.push(json!({"name":o.name,"translation":up(o.pos*k).to_array(),"rotation":aim(o.quat()).to_array(),"extensions":{"KHR_lights_punctual":{"light":bulbs.len()}}}));
         bulbs.push(b);
     }
-    let roots = nodes.len();
+    let mut roots:Vec<usize>=(0..nodes.len()).collect();
+    let bones:Vec<_>=sc.objects.iter().filter(|o|o.bone.is_some()).collect();
+    let index:HashMap<_,_>=bones.iter().enumerate().map(|(i,o)|(o.id,nodes.len()+i)).collect();
+    let y=to_z().inverse();
+    let local=|o:&Object,world:Mat4,poses:Option<&HashMap<u64,crate::anim::Pose>>|{
+        let parent=o.attach.and_then(|id|index.get(&id).and_then(|_|sc.get(id)));
+        let relative=if let Some(p)=parent{
+            let m=poses.and_then(|v|v.get(&p.id)).map_or_else(||p.mat(),|v|Mat4::from_scale_rotation_translation(v.scale,v.rot,v.pos));
+            m.inverse()*world
+        }else{world};
+        let (scale,rot,pos)=(y*relative*to_z()).to_scale_rotation_translation();
+        (scale,rot.normalize(),pos*k)
+    };
+    let mut children:HashMap<usize,Vec<usize>>=HashMap::new();
+    for o in &bones{
+        let (s,q,p)=local(o,o.mat(),None);
+        if let Some(parent)=o.attach.and_then(|id|index.get(&id)){
+            children.entry(*parent).or_default().push(nodes.len());
+        }else{roots.push(nodes.len());}
+        nodes.push(json!({"name":o.name,"translation":p.to_array(),"rotation":q.to_array(),"scale":s.to_array()}));
+    }
+    for (n,c) in children {nodes[n]["children"]=json!(c);}
+    let mut skins=vec![];
+    for (i,item) in it.iter().enumerate(){
+        let Some(skin)=&item.o.skin else{continue};
+        let mut joints=vec![];
+        let mut bytes=vec![];
+        for (bi,bone) in skin.bones.iter().enumerate(){
+            joints.push(*index.get(&bone.id).ok_or("Missing joint in skin")?);
+            let mut m=y*skin.bind.get(bi).copied().unwrap_or_else(||sc.get(bone.id).unwrap().mat().inverse()*item.o.mat())*to_z();
+            m.w_axis=(m.w_axis.truncate()*k).extend(1.);
+            bytes.extend(m.to_cols_array().into_iter().flat_map(f32::to_le_bytes));
+        }
+        if joints.is_empty(){return Err("Skin has no bones".into());}
+        nodes[i]["skin"]=json!(skins.len());
+        skins.push(json!({"joints":joints,"inverseBindMatrices":acc.len()}));
+        acc.push(json!({"bufferView":view(&mut bin,&bytes,None),"componentType":5126,"count":skin.bones.len(),"type":"MAT4"}));
+    }
     for (of, name, pr) in extra {
         meshes.push(json!({"name":name,"primitives":[pr]}));
         nodes.push(json!({"name":name,"mesh":meshes.len()-1}));
         let at = nodes.len() - 1;
+        if let Some(s)=nodes[of].get("skin").cloned(){nodes[at]["skin"]=s;}
         match nodes[of].get_mut("children").and_then(|c| c.as_array_mut()) { Some(c) => c.push(json!(at)), None => nodes[of]["children"] = json!([at]) }
     }
     // Attached parts and easings have no equal in the format, so every moving object is recorded 30 times a second.
@@ -201,7 +251,7 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32, split_for_roblox: boo
     if sc.animated() {
         use crate::anim::*;
         let moving = |o: &Object| { let mut i = Some(o.id); for _ in 0..64 { let Some(x) = i.and_then(|i| sc.get(i)) else { break }; if !x.keys.is_empty() { return true; } i = x.attach; } false };
-        let all: Vec<(usize, u64, bool)> = it.iter().map(|i| i.o).chain(lamps.iter().copied()).enumerate().filter(|x| moving(x.1)).map(|(n, o)| (n, o.id, o.lamp.is_some())).collect();
+        let all: Vec<(usize, u64, bool)> = it.iter().map(|i| i.o).chain(lamps.iter().copied()).chain(bones.iter().copied()).enumerate().filter(|x| moving(x.1)).map(|(n, o)| (n, o.id, o.lamp.is_some())).collect();
         let last = sc.clip.length;
         let mut fr: Vec<u32> = (0..=last).step_by(2).collect();
         if fr.last() != Some(&last) { fr.push(last); }
@@ -214,7 +264,13 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32, split_for_roblox: boo
                 let (mut p, mut r, mut s) = (vec![], vec![], vec![]);
                 let mut was: Option<Quat> = None;
                 for x in &poses {
+                    let poses=x;
                     let x = x[&id];
+                    if index.contains_key(&id){
+                        let (scale,mut q,pos)=local(sc.get(id).unwrap(),Mat4::from_scale_rotation_translation(x.scale,x.rot,x.pos),Some(poses));
+                        if was.is_some_and(|w|w.dot(q)<0.){q=-q;}
+                        was=Some(q); p.extend(pos.to_array()); r.extend(q.to_array()); s.extend(scale.to_array()); continue;
+                    }
                     let q = if lamp { aim(x.rot) } else { Quat::from_xyzw(x.rot.x, x.rot.z, -x.rot.y, x.rot.w) };
                     let q = if was.is_some_and(|w| w.dot(q) < 0.0) { -q } else { q };
                     was = Some(q);
@@ -231,7 +287,8 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32, split_for_roblox: boo
         }
     }
     while bin.len() % 4 != 0 { bin.push(0); }
-    let mut j = json!({"asset":{"version":"2.0","generator":"RuForma Studio"},"scene":0,"scenes":[{"nodes":(0..roots).collect::<Vec<_>>()}],"nodes":nodes,"meshes":meshes,"accessors":acc,"bufferViews":views,"buffers":[{"byteLength":bin.len()}]});
+    let mut j = json!({"asset":{"version":"2.0","generator":"RuForma Studio"},"scene":0,"scenes":[{"nodes":roots}],"nodes":nodes,"meshes":meshes,"accessors":acc,"bufferViews":views,"buffers":[{"byteLength":bin.len()}]});
+    if !skins.is_empty(){j["skins"]=json!(skins);}
     if let Some(a) = anim { j["animations"] = a; }
     if !bulbs.is_empty() { j["extensionsUsed"] = json!(["KHR_lights_punctual"]); j["extensions"] = json!({"KHR_lights_punctual":{"lights":bulbs}}); }
     if !mats.is_empty() { j["materials"] = json!(mats); }
@@ -246,6 +303,7 @@ fn glb(sc: &Scene, it: &[Item], lamps: &[&Object], k: f32, split_for_roblox: boo
     Ok(o)
 }
 
+mod armature;
 fn imp_gltf(doc: gltf::Document, bufs: Vec<gltf::buffer::Data>, imgs: Vec<gltf::image::Data>) -> Res<Vec<Object>> {
     let mut tex: HashMap<usize, Arc<Tex>> = HashMap::new();
     for i in doc.images() {
@@ -274,6 +332,7 @@ fn imp_gltf(doc: gltf::Document, bufs: Vec<gltf::buffer::Data>, imgs: Vec<gltf::
     }).collect();
     let mut out = vec![];
     let Some(sc) = doc.default_scene().or(doc.scenes().next()) else { return Err("The file has no scene".into()) };
+    let rig=armature::Rig::read(&doc,&bufs)?;
     let mut stack: Vec<(gltf::Node, Mat4)> = sc.nodes().map(|n| (n, Mat4::IDENTITY)).collect();
     while let Some((n, pm)) = stack.pop() {
         let w = pm * Mat4::from_cols_array_2d(&n.transform().matrix());
@@ -281,6 +340,7 @@ fn imp_gltf(doc: gltf::Document, bufs: Vec<gltf::buffer::Data>, imgs: Vec<gltf::
         let Some(me) = n.mesh() else { continue };
         let mut m = Mesh::default();
         let mut used: Vec<Material> = vec![];
+        let mut weights=vec![];
         for p in me.primitives() {
             use gltf::mesh::Mode::*;
             let r = p.reader(|b| bufs.get(b.index()).map(|d| &d[..]));
@@ -289,6 +349,20 @@ fn imp_gltf(doc: gltf::Document, bufs: Vec<gltf::buffer::Data>, imgs: Vec<gltf::
             // Vertices come in already converted to Z-up.
             m.pos.extend(pos.map(|p| Vec3::new(p[0], -p[2], p[1])));
             let cnt = m.pos.len() as u32 - base;
+            if let Some(skin)=n.skin(){
+                let count=skin.joints().len();
+                let js=r.read_joints(0).ok_or("Missing JOINTS_0")?.into_u16();
+                let ws=r.read_weights(0).ok_or("Missing WEIGHTS_0")?.into_f32();
+                for (mut j,mut w) in js.zip(ws){
+                    for i in 0..4 {
+                        if w[i]==0. {j[i]=0;}
+                        if j[i] as usize>=count || !w[i].is_finite() || w[i]<0. {return Err("Invalid bone weight".into());}
+                    }
+                    let total=w.iter().sum::<f32>();
+                    if total<=0. {w=[1.,0.,0.,0.];}else{w=w.map(|x|x/total);}
+                    weights.push((j,w));
+                }
+            }
             let uv: Vec<Vec2> = r.read_tex_coords(0).map(|u| u.into_f32().map(|u| Vec2::new(u[0], 1.0 - u[1])).collect()).unwrap_or_default();
             let idx: Vec<u32> = r.read_indices().map(|i| i.into_u32().collect()).unwrap_or_else(|| (0..cnt).collect());
             let mi = used.len() as u16;
@@ -310,14 +384,23 @@ fn imp_gltf(doc: gltf::Document, bufs: Vec<gltf::buffer::Data>, imgs: Vec<gltf::
             }
         }
         if m.faces.is_empty() { continue; }
-        tidy(&mut m);
+        if weights.is_empty(){tidy(&mut m);}
         let mut o = Object::new(n.name().or(me.name()).unwrap_or("Mesh"), m);
         o.mats = used;
         o.smooth_angle = 45.0;
         o.set_mat(to_z() * w * to_z().inverse());
+        rig.bind(&n,&mut o,weights,&bufs)?;
+        if !rig.nodes.contains_key(&n.index()){rig.animate(&doc,&bufs,n.index(),&mut o)?;}
         out.push(o);
     }
     out.reverse();
+    let mut ids:Vec<_>=rig.nodes.keys().copied().collect();
+    ids.sort_unstable();
+    for i in ids{
+        let mut b=rig.nodes[&i].clone();
+        rig.animate(&doc,&bufs,i,&mut b)?;
+        out.push(b);
+    }
     Ok(out)
 }
 /// Join split vertices (UVs live on corners, so nothing is lost).
@@ -887,7 +970,9 @@ pub fn import(path: &Path) -> Res<Vec<Object>> {
         "stl" => imp_stl(&read()?, &name)?,
         "rbxm" | "rbxl" => imp_rbx(&read()?, false)?,
         "rbxmx" | "rbxlx" => imp_rbx(&read()?, true)?,
-        "real" => { let mut s = Scene::load(path)?; let map: HashMap<u64, u64> = s.objects.iter().map(|o| (o.id, new_id())).collect(); for o in &mut s.objects { o.id = map[&o.id]; for m in &mut o.mods { if let crate::modifiers::Mod::Boolean { target, .. } = &mut m.m { *target = target.and_then(|t| map.get(&t).copied()); } } } s.objects }
+        "real" => { let mut s = Scene::load(path)?; let map: HashMap<u64, u64> = s.objects.iter().map(|o| (o.id, new_id())).collect(); for o in &mut s.objects { o.id = map[&o.id]; o.attach=o.attach.and_then(|i|map.get(&i).copied());
+            if let Some(k)=&mut o.skin {for b in &mut Arc::make_mut(k).bones{b.id=*map.get(&b.id).ok_or("Missing bone")?;}}
+            for m in &mut o.mods { if let crate::modifiers::Mod::Boolean { target, .. } = &mut m.m { *target = target.and_then(|t| map.get(&t).copied()); } } } s.objects }
         "zip" => return Err("Unzip the download first, then import the .glb, .gltf or .fbx inside".into()),
         e => return Err(format!("RuForma Studio can't open .{e} files")),
     };

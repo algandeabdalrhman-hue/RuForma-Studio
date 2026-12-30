@@ -31,7 +31,7 @@ impl App {
                 if ui.button("Terms and copyright").clicked() { about::open(ui.ctx()); ui.close_menu(); }
             });
             }
-            ui.menu_button("IMO",|ui|self.imo.ui(ui,&self.ed.scene));
+            ui.menu_button("Imno",|ui|self.imo.ui(ui,&self.ed.scene));
             ui.menu_button("Engines",|ui|{
                 for (flag,label) in [(false,"Mesh Code 4.0"),(true,"Voxel Engine 2.5")] {
                     if ui.selectable_value(&mut self.set.voxel,flag,label).clicked(){self.set.save();ui.close_menu();}
@@ -94,7 +94,7 @@ impl App {
                         for (i, n) in TABS.iter().enumerate() {
                             let (r, s) = ui.allocate_exact_size(vec2(98.0, if short { 30.0 } else { 34.0 }), Sense::click());
                             let on = i == tab;
-                            if s.hovered() {ui.painter().rect_filled(r,4.,HOVER);} if on { ui.painter().rect_filled(r, 4.0, PICK); ui.painter().hline(r.x_range(), r.bottom() - 1.0, Stroke::new(3.0, RED)); }
+                            if s.hovered() {ui.painter().rect_filled(r,4.,HOVER);} if on { ui.painter().rect_filled(r, 4.0, PICK); glass(ui.painter(),r); ui.painter().hline(r.x_range(), r.bottom() - 1.0, Stroke::new(3.0, RED)); }
                             ui.painter().text(r.center(), Align2::CENTER_CENTER, n, font(13.5), if on || s.hovered() { Color32::WHITE } else { DIM });
                             s.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, on, *n));
                             if s.clicked() { self.pick_tab(i); ctx.data_mut(|d| d.insert_temp(id, i)); }
@@ -150,7 +150,7 @@ impl App {
                     };
                     let w=34.0+ui.painter().layout_no_wrap(name.into(),font(12.5),TEXT).size().x;
                     let (r,s)=ui.allocate_exact_size(vec2(w,h-2.),Sense::click());
-                    let fill=if s.is_pointer_button_down_on(){PICK}else if on {Color32::from_rgb(164,18,36)}else if s.hovered(){HOVER}else{BG};
+                    let fill=if s.is_pointer_button_down_on(){PICK}else if on {Color32::from_rgb(6,92,155)}else if s.hovered(){HOVER}else{BG};
                     ui.painter().rect_filled(r.shrink(1.),5.,fill);
                     glyph(ui.painter(),r.left_center()+vec2(14.,0.),glyph_,17.,if on {TEXT}else{RED});
                     ui.painter().text(r.left_center()+vec2(26.,0.),Align2::LEFT_CENTER,name,font(12.5),TEXT);

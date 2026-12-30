@@ -1,109 +1,10 @@
-//! Loading screen and main menu.
+//! RuForma main menu.
 use crate::theme::*;
 use egui::*;
 use egui_phosphor::regular as ph;
 
-/// The logo as a soft cloth: strands stream in from the tail and keep drifting, the head holds still.
-pub fn logo(p: &Painter, tex: TextureId, r: Rect, reveal: f32, time: f32, tint: Color32) {
-    const N: usize = 26;
-    let mut m = Mesh::with_texture(tex);
-    for y in 0..=N {
-        for x in 0..=N {
-            let (u, v) = (x as f32 / N as f32, y as f32 / N as f32);
-            let along = u * 0.72 + (1.0 - v) * 0.28;
-            let k = ease(((reveal * 1.45 - along) / 0.45).clamp(0.0, 1.0));
-            let loose = (1.0 - along).powi(2);
-            let s = r.width();
-            let wave = (time * 1.9 + u * 5.0 + v * 3.0).sin() * 0.016 * loose * s;
-            let off = vec2(-(1.0 - k) * s * 0.38, (1.0 - k) * s * 0.16 + (1.0 - k) * (time * 4.0 + v * 9.0).sin() * s * 0.05);
-            m.colored_vertex_tex(r.min + vec2(u, v) * r.size() + off + vec2(wave * 0.4, wave), pos2(u, v), fade(tint, k));
-        }
-    }
-    let w = N as u32 + 1;
-    for y in 0..N as u32 {
-        for x in 0..N as u32 {
-            let i = y * w + x;
-            m.add_triangle(i, i + 1, i + w);
-            m.add_triangle(i + 1, i + w + 1, i + w);
-        }
-    }
-    p.add(m);
-}
-trait V { fn colored_vertex_tex(&mut self, p: Pos2, uv: Pos2, c: Color32); }
-impl V for Mesh { fn colored_vertex_tex(&mut self, pos: Pos2, uv: Pos2, color: Color32) { self.vertices.push(epaint::Vertex { pos, uv, color }); } }
-
-/// The Forma Studio picture behind the loading screen and menu. Returns where it was drawn.
-fn backdrop(ui: &Ui, tint: Color32) -> Rect {
-    let id = Id::new("backdrop");
-    let tex = ui.ctx().data(|d| d.get_temp::<TextureHandle>(id)).unwrap_or_else(|| {
-        let im = image::load_from_memory(include_bytes!("../assets/bg.jpg")).unwrap().thumbnail(1536, 1536).into_rgba8();
-        let t = ui.ctx().load_texture("backdrop", ColorImage::from_rgba_unmultiplied([im.width() as usize, im.height() as usize], &im), TextureOptions::LINEAR);
-        ui.ctx().data_mut(|d| d.insert_temp(id, t.clone()));
-        t
-    });
-    let r = ui.max_rect();
-    let aspect = tex.size_vec2().x / tex.size_vec2().y;
-    // Fill the screen, but never so far that a tall phone cuts off the name.
-    let w = r.width().max(r.height() * aspect).min(r.width() / 0.74);
-    let h = w / aspect;
-    let x = (r.center().x - w * 0.536).clamp((r.right() - w).min(r.left()), r.left());
-    let y = r.top() - (h - r.height()).max(0.0) * 0.5;
-    let to = Rect::from_min_size(pos2(x, y), vec2(w, h));
-    ui.painter().image(tex.id(), to, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), tint);
-    to
-}
-/// Soft round light.
-fn glow(p: &Painter, c: Pos2, r: f32, col: Color32) {
-    let mut m = Mesh::default();
-    m.colored_vertex(c, col);
-    const N: u32 = 28;
-    // Two rings give a rounder falloff than one straight ramp.
-    for (k, a) in [(0.45, 0.32), (1.0, 0.0)] { for i in 0..N { m.colored_vertex(c + Vec2::angled(i as f32 / N as f32 * std::f32::consts::TAU) * r * k, fade(col, a)); } }
-    for i in 0..N { let j = (i + 1) % N; m.add_triangle(0, 1 + i, 1 + j); m.add_triangle(1 + i, 1 + N + i, 1 + j); m.add_triangle(1 + j, 1 + N + i, 1 + N + j); }
-    p.add(m);
-}
-
-pub const LOAD_TIME: f32 = 12.2;
-fn intro_number(t:f32)->u32 {
-    let x=((t-4.85)/2.4).clamp(0.,1.);
-    1+(29999.*x*x*(3.-2.*x)).round() as u32+(10000.*((t-7.25)/4.35).clamp(0.,1.)).round() as u32
-}
-#[test]
-fn studio_intro_count(){
-    assert_eq!(intro_number(0.),1);
-    assert_eq!(intro_number(7.25),30000);
-    assert!(intro_number(9.)>30000);
-    assert_eq!(intro_number(500.),40000);
-}
-pub fn loading(ui: &mut Ui, _tex: TextureId, t: f32, done: f32, seen: bool) -> bool {
-    let r=ui.max_rect();
-    let p=ui.painter();
-    let smooth=|x:f32| {let v=x.clamp(0.,1.); v*v*(3.-2.*v)};
-    p.rect_filled(r,0.,Color32::from_gray((255.*smooth(t/1.85)) as u8));
-    let id=Id::new("imo-intro");
-    let tex=ui.ctx().data(|d|d.get_temp::<TextureHandle>(id)).unwrap_or_else(||{
-        let im=image::load_from_memory(include_bytes!("../assets/imo.webp")).unwrap().thumbnail(512,512).to_rgba8();
-        let tex=ui.ctx().load_texture("IMO",ColorImage::from_rgba_unmultiplied([im.width() as usize,im.height() as usize],&im),TextureOptions::LINEAR);
-        ui.ctx().data_mut(|d|d.insert_temp(id,tex.clone()));tex
-    });
-    let c=r.center();
-    let k=r.width().min(r.height());
-    let a=smooth((t-1.7)/1.15)*(1.-smooth((t-3.65)/0.95));
-    if a>0. {p.image(tex.id(),Rect::from_center_size(c,Vec2::splat(k*(0.39+0.04*smooth(t/4.6)))),Rect::from_min_max(Pos2::ZERO,pos2(1.,1.)),fade(Color32::WHITE,a));}
-    if t>=4.6 {
-        let a=smooth((t-4.6)/0.28);
-        let n=intro_number(t);
-        let label=if n==40000 {"40,000".to_owned()} else if n>=1000 {format!("{},{:03}",n/1000,n%1000)} else {n.to_string()};
-        let sz=(k*0.17).min(104.);
-        let at=c-vec2(0.,sz*0.28);
-        glow(p,at,sz*2.6,fade(Color32::from_rgba_unmultiplied(25,255,115,65),a));
-        for dir in 0..12 {p.text(at+Vec2::angled(dir as f32*0.524)*3.,Align2::CENTER_CENTER,label.as_str(),wide(sz),fade(Color32::from_rgba_unmultiplied(0,255,96,18),a));}
-        p.text(at,Align2::CENTER_CENTER,label,wide(sz),fade(Color32::from_rgb(0,161,77),a));
-        p.text(c+vec2(0.,sz*0.58),Align2::CENTER_CENTER,"People Waiting",bold(sz*0.37),fade(Color32::from_rgb(19,21,27),a));
-    }
-    if seen {p.text(r.right_bottom()-vec2(20.,18.),Align2::RIGHT_BOTTOM,"Tap to skip",font(14.),Color32::GRAY);}
-    ui.ctx().request_repaint();
-    t>=LOAD_TIME && done>=1.
+pub fn logo(p:&Painter, tex:TextureId, r:Rect, _reveal:f32, _time:f32, _tint:Color32){
+    p.image(tex,r,Rect::from_min_max(Pos2::ZERO,pos2(1.,1.)),Color32::WHITE);
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -220,9 +121,9 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
     let width = (r.width() - 2.0 * pad).min(1050.0);
     let x = r.center().x - width * 0.5;
     let top = r.top() + if low {26.} else {34.};
-    let red = Color32::from_rgb(255, 47, 65);
+    let red = Color32::from_rgb(41, 194, 255);
     let header = Rect::from_min_size(r.min, vec2(r.width(), 2.*(top-r.top())));
-    p.rect_filled(header, 0.0, Color32::from_rgb(18,18,20));
+    p.rect_filled(header, 0.0, Color32::from_rgb(5,9,14));
     p.line_segment([header.left_bottom(),header.right_bottom()],Stroke::new(2.,RED));
     logo(&p, tex, Rect::from_center_size(pos2(x+20.0,top),Vec2::splat(40.0)),1.0,0.0,TEXT);
     let labels = width > if crate::files::MOBILE { 850.0 } else { 950.0 };
@@ -235,7 +136,7 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
     for (i,(icon,title,action)) in actions.into_iter().take(n).enumerate() {
         let b = Rect::from_min_size(pos2(x+width-stride*(n-i) as f32,top-20.0),vec2(stride-3.0,40.0));
         let q = button(ui,b,title).on_hover_text(title);
-        if q.hovered() || i==0 || title=="Donate" { p.rect_filled(b,7.0,if i==0 || title=="Donate" {Color32::from_rgb(177,19,36)} else {HOVER}); }
+        if q.hovered() || i==0 || title=="Donate" { p.rect_filled(b,7.0,if i==0 || title=="Donate" {Color32::from_rgb(0,101,177)} else {HOVER}); }
         glyph(&p, if labels { b.left_center()+vec2(16.0,0.0) } else {b.center()},icon,19.0,TEXT);
         if labels { p.text(b.left_center()+vec2(31.0,0.0),Align2::LEFT_CENTER,title,font(12.0),TEXT); }
         if q.clicked() { out=Some(action); }
@@ -243,7 +144,7 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
     let bottom = r.bottom()-if low {56.0} else {72.0};
     let columns = width>510.;
     let panel=Rect::from_min_max(pos2(x-8.,header.bottom()+7.),pos2(x+width+8.,bottom-5.));
-    p.rect_filled(panel,8.,Color32::from_rgb(29,29,32));
+    p.rect_filled(panel,8.,Color32::from_rgb(7,13,21));
     p.rect_stroke(panel,8.,Stroke::new(1.,LINE),StrokeKind::Inside);
     let body_w = if columns { width*0.52 } else { width.min(740.0) };
     let left = if columns {x} else {r.center().x-body_w*0.5};
@@ -270,8 +171,9 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
         (Start::R6,"R6 · Noob"),(Start::R15,"R15 · Dummy")].into_iter().enumerate() {
         let b=Rect::from_min_size(pos2(left+(i%2) as f32*(cw+12.),y+(i/2) as f32*(row_h+6.)),vec2(cw,row_h));
         let q = button(ui,b,title);
-        let accent = if i==0 {red} else {Color32::from_rgb(255,85,98)};
-        p.rect_filled(b,5.,if q.hovered(){HOVER}else{Color32::from_rgb(44,44,48)});
+        let accent = if i==0 {red} else {Color32::from_rgb(76,217,255)};
+        p.rect_filled(b,5.,if q.hovered(){HOVER}else{Color32::from_rgb(13,24,36)});
+        if q.hovered(){glass(&p,b);}
         let clip=p.with_clip_rect(b.shrink(2.));
         let label_h=if row_h<62.{17.}else{24.};
         let preview=if compact_card {
@@ -330,8 +232,8 @@ pub fn menu(ui: &mut Ui, tex: TextureId, _t: f32, recent: &[String], cards:&mut 
     }
     p.rect_filled(Rect::from_min_max(pos2(r.left(),bottom),r.max),0.0,Color32::from_rgb(6,6,7));
     let apps: [(&str,&str,&[u8]);2] = [
-        ("Roblox Studio","https://github.com/imnotnathan99-dev/IMO-Studio",include_bytes!("../assets/studio.webp")),
-        ("IMO","https://discord.gg/RjJZKQFVKd",include_bytes!("../assets/imo.webp"))
+        ("Imno Studio","https://github.com/imnotnathan99-dev/IMO-Studio",include_bytes!("../assets/studio.webp")),
+        ("Imno","https://discord.gg/RjJZKQFVKd",include_bytes!("../assets/imo.webp"))
     ];
     let span=width.min(336.0);
     for (i,(title,url,bytes)) in apps.into_iter().enumerate() {

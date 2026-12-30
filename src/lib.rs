@@ -23,7 +23,7 @@ struct Song { file: String, title: String, artist: String }
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
-struct Settings { voxel:bool, intro_seen: bool, songs: Vec<Song>, recent: Vec<String>, mute: bool, no_music: bool, project_volume: Option<u8>, saved_worker:String, link_host: String, link_key: String, link_on: bool, /** AIs the user approved for this link. */ link_ok: Vec<String>, /** Stop when the app leaves the screen. */ link_rest: bool }
+struct Settings { voxel:bool, songs: Vec<Song>, recent: Vec<String>, mute: bool, no_music: bool, project_volume: Option<u8>, saved_worker:String, link_host: String, link_key: String, link_on: bool, /** AIs the user approved for this link. */ link_ok: Vec<String>, /** Stop when the app leaves the screen. */ link_rest: bool }
 #[test]
 fn studio_music_settings(){
     let mut s:Settings=serde_json::from_str("{}").unwrap();
@@ -1138,10 +1138,22 @@ impl App {
         if !self.link_open { return; }
         let mut open = true;
         if self.set.link_key.is_empty() { self.set.link_key = link::new_key(); }
-        Window::new(RichText::new("AI connections").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(true).max_height((ctx.screen_rect().height()-62.).max(130.)).open(&mut open).show(ctx, |ui| {
+        Window::new(RichText::new("RuForma   /   MCP").font(bold(16.0))).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).vscroll(true).max_height((ctx.screen_rect().height()-62.).max(130.)).open(&mut open).show(ctx, |ui| {
             ui.set_width((ctx.screen_rect().width() - 40.0).min(460.0));
             ui.add_space(4.0);
-            self.health.row(ui);
+            egui::Frame::new().fill(PANEL).stroke(Stroke::new(1.,HOT)).inner_margin(10.).corner_radius(9.).show(ui,|ui|{
+                ui.horizontal(|ui|{
+                    ui.image((self.logo.id(),vec2(40.,40.)));
+                    ui.vertical(|ui|{
+                        ui.strong("AI connections");
+                        ui.small(if self.set.link_on {"Link enabled"}else{"Link disabled"});
+                    });
+                });
+                self.health.row(ui);
+                ui.small("Copy your private MCP link into your AI client. Approve new clients here.");
+            });
+            ui.add_space(8.);
+            ui.small("For model transfers use Imno in the toolbar.");
             ui.separator();
             if self.stage==Stage::Editor {
                 ui.label(RichText::new("PROJECT LANGUAGE").font(bold(12.)).color(RED));
@@ -1271,7 +1283,7 @@ impl App {
         let toasts = self.ed.toast.last().map(|t| t.2);
         let t = (now - self.t0) as f32;
         // The renderer compiles behind the loading screen, once its first frames are up.
-        if self.rd.is_none() && self.step < 1000 && (self.stage != Stage::Loading || self.step > 2) {
+        if self.rd.is_none() && self.step < 1000 {
             match render::Renderer::new(gl) { Ok(r) => self.rd = Some(Arc::new(Mutex::new(r))), Err(e) => { eprintln!("Graphics setup failed: {e}"); self.ed.now = now; self.ed.err("The 3D view needs OpenGL 3.3. Update your graphics driver."); self.step = 1000; } }
         }
         self.step += 1;
@@ -1289,19 +1301,11 @@ impl App {
         let full = CentralPanel::default().frame(egui::Frame::new().fill(BG));
         match self.stage {
             Stage::Loading => {
-                let ready = self.rd.is_some() || self.step >= 1000;
-                let skip = self.set.intro_seen && t > 0.4 && ready && ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(Key::Escape) || i.key_pressed(Key::Space));
-                let logo = self.logo.id();
-                let mut fin = false;
-                full.show(ctx, |ui| fin = screens::loading(ui, logo, t, if ready { 1.0 } else { 0.4 }, self.set.intro_seen));
                 #[cfg(target_os="android")]
-                if update::locked(){return;}
-                if fin || skip {
-                    if !self.set.intro_seen { self.set.intro_seen=true; self.set.save(); }
-                    self.go(Stage::Menu, now);
-                    self.reopen(now);
-                    if fin && !skip {self.donations.open=true;}
-                }
+                if update::locked(){ctx.request_repaint();return;}
+                self.go(Stage::Menu,now);
+                self.reopen(now);
+                ctx.request_repaint();
             }
             Stage::Menu => {
                 let mut a = None;

@@ -54,11 +54,6 @@ impl Track {
         if t.ch!=1 || t.rate!=RATE {return None;}
         Some(t.map(|s|(s*0.62).clamp(-1.,1.)).collect())
     }
-    fn phoenix() -> Option<Track> {
-        let mut hint=Hint::new();hint.with_extension("mp3");
-        let bytes: &[u8]=include_bytes!("../assets/phoenix.mp3");
-        Self::decode(hint,MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)),Default::default()))
-    }
     fn decode(hint: Hint,src:MediaSourceStream)->Option<Track>{
         let mut pr = symphonia::default::get_probe().format(&hint, src, &FormatOptions { enable_gapless: true, ..Default::default() }, &Default::default()).ok()?;
         let (mut title, mut artist) = (String::new(), String::new());
@@ -148,7 +143,6 @@ impl Sound {
                     if let Ok(k) = rodio::Sink::try_new(&h) {
                         // Files that won't open are passed over; with none left, the theme plays.
                         for _ in 0..songs.len() { if let Some(t) = Track::open(&songs[at]) { k.append(t); break; } at = (at + 1) % songs.len(); }
-                        if k.empty() { songs.clear(); if let Some(track)=Track::phoenix(){ k.append(track); } }
                         if k.empty() { songs.clear(); if let Some(t) = &theme { k.append(Loop { s: t.clone(), i: 0 }); } }
                         if !k.empty() { k.set_volume(vol * if songs.is_empty(){0.25}else{0.22}); tell(songs.get(at).map(|_| at)); sink = Some(k); }
                         else if !asked { asked = true; let b = back.clone(); std::thread::spawn(move || { let _ = b.send(Msg::Theme(Arc::new(song()))); }); }

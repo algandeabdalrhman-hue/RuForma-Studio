@@ -840,6 +840,9 @@ impl Editor {
     pub fn insert(&mut self, objs: Vec<Object>, what: &str, fit: Option<f32>) {
         self.push(what);
         self.mode = Mode::Object;
+        if let Some(end)=objs.iter().filter_map(|o|o.keys.last().map(|k|k.f)).max(){
+            self.scene.clip.length=self.scene.clip.length.max(end);
+        }
         self.sel = objs.iter().map(|o| o.id).collect();
         for mut o in objs { o.name = self.scene.unique_name(if o.name.is_empty() { "Mesh" } else { &o.name }); self.scene.objects.push(o); }
         let ids = self.sel.clone();
